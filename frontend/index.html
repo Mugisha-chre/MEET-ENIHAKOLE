@@ -17,7 +17,9 @@
         } catch (e) {}
         document.documentElement.dataset.theme = theme;
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", theme === "dark" ? "#130d10" : "#fbf7f2");
+        var splashPending = false;
+        try { splashPending = sessionStorage.getItem("meet-enihakole-splash") !== "1"; } catch (e) {}
+        if (meta) meta.setAttribute("content", splashPending ? "#551b33" : (theme === "dark" ? "#130d10" : "#fbf7f2"));
         var scheme = document.querySelector('meta[name="color-scheme"]');
         if (scheme) scheme.setAttribute("content", theme);
       })();
@@ -112,8 +114,15 @@
         var ANIM = reduce ? 150 : 3750, HOLD = 1500;
         var started = false, runAt = 0, animDone = false, done = false, queue = [];
         var meta = document.querySelector('meta[name="theme-color"]');
-        var prev = meta && meta.getAttribute("content");
-        if (meta) meta.setAttribute("content", "#551b33");
+        var BAR = "#551b33";
+        function appBar() { return document.documentElement.dataset.theme === "dark" ? "#130d10" : "#fbf7f2"; }
+        if (meta) meta.setAttribute("content", BAR);
+        // Keep the phone status bar dark red for as long as the splash is on screen, even when the app mounts and tries to set its own colour.
+        var guard = null;
+        if (meta && window.MutationObserver) {
+          guard = new MutationObserver(function () { if (meta.getAttribute("content") !== BAR) meta.setAttribute("content", BAR); });
+          guard.observe(meta, { attributes: true, attributeFilter: ["content"] });
+        }
         function runQueue() {
           if (animDone) return;
           animDone = true;
@@ -125,7 +134,11 @@
           done = true;
           runQueue();
           el.classList.add("sp-out");
-          if (meta && prev && meta.getAttribute("content") === "#551b33") meta.setAttribute("content", prev);
+          // The status bar switches to the app colour only once the splash has faded off the screen.
+          setTimeout(function () {
+            if (guard) guard.disconnect();
+            if (meta) meta.setAttribute("content", appBar());
+          }, 520);
           setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 800);
         }
         // The animation only starts once the page code has loaded and the font is ready, so it never stutters.
