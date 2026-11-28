@@ -171,6 +171,8 @@ export const api = {
     meetingType: "meeting" | "prayer";
     thumbnailUrl: string;
   }) => request<{ meeting: Meeting; shareUrl: string }>("/meetings", { method: "POST", body: JSON.stringify(input) }),
+  updateMeeting: (slug: string, input: { title: string; description: string; startsAt: string; durationMinutes: number; thumbnailUrl: string }) =>
+    request<{ meeting: Meeting }>(`/meetings/${encodeURIComponent(slug)}`, { method: "PATCH", body: JSON.stringify(input) }),
   guestSession: (slug: string, displayName: string) => request<{ token: string; guestId: string; displayName: string; isGuest: true }>(`/meetings/${encodeURIComponent(slug)}/guest-session`, { method: "POST", body: JSON.stringify({ displayName }) }),
   join: (slug: string) =>
     request<Omit<JoinSession, "audio" | "video">>(`/meetings/${encodeURIComponent(slug)}/token`, {

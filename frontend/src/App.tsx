@@ -11,7 +11,7 @@ import {
   PictureInPicture2, Hand, Send, MonitorUp, MicOff, Maximize2, Minimize2, ChevronLeft, ChevronRight, Smile, ChevronDown, Download,
   MousePointer2, MoveUpRight, Eraser, WifiOff, Eye, EyeOff, PenLine, Undo2, Settings2,
   BookOpen, Smartphone, Headphones, LifeBuoy, Mail,
-  Repeat, FileText, Bold, Italic, Underline, List, ListOrdered, Heading1, Heading2, IndentIncrease, IndentDecrease, Lightbulb,
+  Pencil, Camera, Repeat, FileText, Bold, Italic, Underline, List, ListOrdered, Heading1, Heading2, IndentIncrease, IndentDecrease, Lightbulb,
 } from "lucide-react";
 import { api, ApiError, clearAuthToken, getRegisteredAuthToken, getGuestProfile, saveAuthToken, saveGuestAuthToken, type MeetingNotesPayload } from "./api";
 import { AdminCenterPage, AudioRecordingPlayer, RecordingsPage } from "./ManagementPages";
@@ -1089,7 +1089,7 @@ function Dashboard() {
         <div className="section-heading"><div className="section-heading-title"><h2>At a glance</h2></div><button className="text-action" onClick={() => navigate("/meetings")}>View prayers <ArrowRight size={15}/></button></div>
         <div className="stats-grid">
           <div className="stat-card"><span className="stat-icon stat-burgundy"><CalendarDays size={19}/></span><div><span className="stat-label">Upcoming Prayers</span><strong>{loadingMeetings ? "—" : String(upcomingCount).padStart(2, "0")}</strong></div><button type="button" className="stat-continue" onClick={() => navigate("/meetings")} aria-label="Continue to Upcoming Prayers">Continue<ArrowRight size={14}/></button><span className="stat-sheen"/></div>
-          <div className="stat-card"><span className="stat-icon stat-gold"><Video size={19}/></span><div><span className="stat-label">Live right now</span><strong>{loadingMeetings ? "—" : String(liveCount).padStart(2, "0")}</strong>{liveCount > 0 && <small>Join the prayer</small>}</div><button type="button" className="stat-continue" onClick={() => navigate("/meetings")} aria-label="Continue to live prayers">Continue<ArrowRight size={14}/></button><span className="stat-sheen"/></div>
+          <div className="stat-card"><span className="stat-icon stat-gold"><Video size={19}/></span><div><span className="stat-label">Live right now</span><strong>{loadingMeetings ? "—" : String(liveCount).padStart(2, "0")}</strong>{liveCount > 0 && <small className="stat-live-label"><i aria-hidden="true"/>Join live prayer</small>}</div><button type="button" className="stat-continue" onClick={() => navigate("/meetings")} aria-label="Continue to live prayers">Continue<ArrowRight size={14}/></button><span className="stat-sheen"/></div>
           <div className="stat-card"><span className="stat-icon stat-rose"><Users size={19}/></span><div><span className="stat-label">Your community</span><strong>ENIHAKOLE</strong></div><span className="stat-sheen"/></div>
         </div>
       </section>
@@ -1113,6 +1113,9 @@ function MeetingCardSkeleton() {
 }
 
 function MeetingCard({ meeting, priority = false }: { meeting: Meeting; priority?: boolean }) {
+  const { user } = useAppContext();
+  const [editOpen, setEditOpen] = useState(false);
+  const canEdit = Boolean(user && (meeting.isOwner || user.isAdmin) && meeting.status !== "cancelled");
   const [copied, setCopied] = useState(false);
   const [coverLoaded, setCoverLoaded] = useState(false);
   const shareUrl = `${window.location.origin}/share/${encodeURIComponent(meeting.slug)}`;
@@ -1133,11 +1136,12 @@ function MeetingCard({ meeting, priority = false }: { meeting: Meeting; priority
         <span className="cover-open"><ArrowRight size={16}/></span>
       </Link>
       <div className="meeting-card-body">
-        <div className="meeting-date"><CalendarDays size={14}/><span>{formatDate(meeting.startsAt, { weekday: "short", year: undefined }, meeting.timezone)}</span><i>·</i><span>{formatTime(meeting.startsAt, meeting.timezone)}</span></div>
+        <div className="meeting-date"><CalendarDays size={14}/><span>{formatDate(meeting.startsAt, { weekday: "short", year: undefined }, meeting.timezone)}</span></div>
         <Link to={`/meeting/${meeting.slug}`} className="meeting-title-link"><h3>{meeting.title}</h3></Link>
         <p className="meeting-description">{meeting.description || "A time to connect, pray, and grow together."}</p>
-        <div className="meeting-card-bottom"><span className="meeting-duration"><Clock3 size={14}/>{meeting.durationMinutes} min</span><div className="meeting-card-actions"><button className="icon-button icon-button-bordered" onClick={() => void copyLink()} title="Copy invitation link" aria-label="Copy invitation link">{copied ? <Check size={15}/> : <Copy size={15}/>}</button><Link className="button button-primary button-join-small" to={`/meeting/${meeting.slug}`}>{meeting.status === "live" ? "Join now" : "Details"}<ArrowRight size={14}/></Link></div></div>
+        <div className="meeting-card-bottom"><span className="meeting-duration"><Clock3 size={14}/>{meeting.durationMinutes} min</span><div className="meeting-card-actions">{canEdit && <button type="button" className="meeting-edit-button" onClick={() => setEditOpen(true)} title="Edit prayer" aria-label="Edit prayer"><Pencil size={15}/></button>}<button className="icon-button icon-button-bordered" onClick={() => void copyLink()} title="Copy invitation link" aria-label="Copy invitation link">{copied ? <Check size={15}/> : <Copy size={15}/>}</button><Link className="button button-primary button-join-small" to={`/meeting/${meeting.slug}`}>{meeting.status === "live" ? "Join now" : "Details"}<ArrowRight size={14}/></Link></div></div>
       </div>
+      {editOpen && user && createPortal(<ScheduleModal editing={meeting} onClose={() => setEditOpen(false)} onCreated={() => undefined} onSaved={(saved) => { window.dispatchEvent(new CustomEvent("meet-meeting-changed", { detail: { slug: saved.slug, patch: { title: saved.title, description: saved.description, startsAt: saved.startsAt, durationMinutes: saved.durationMinutes, thumbnailUrl: saved.thumbnailUrl } } })); }}/>, document.body)}
     </article>
   );
 }
@@ -5476,7 +5480,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
 
 /** Shown when someone presses Join without being identified: a centred dialog on desktop and a bottom sheet on phones (shared Modal), so they can pick Google or Guest straight away. */
 function JoinIdentityModal({ onClose, onGoogleCredential, onGuest }: { onClose: () => void; onGoogleCredential: (credential: string) => Promise<void>; onGuest: () => void }) {
-  return <Modal onClose={onClose} wide={false}>
+  return <Modal onClose={onClose} wide={false} closable>
     <div className="auth-modal-content join-identity-modal">
       <span className="modal-brand-icon"><BrandLogo/></span>
       <p className="section-overline">ONE QUICK STEP</p>
@@ -5495,7 +5499,7 @@ function JoinIdentityModal({ onClose, onGoogleCredential, onGuest }: { onClose: 
 /** Switch profile for a logged-in person: pick another Google account or continue as a guest. Closing it changes nothing, so the current account stays logged in. */
 function SwitchProfileModal({ user, error, onClose, onGoogleCredential, onGuest }: { user: User; error: string; onClose: () => void; onGoogleCredential: (credential: string) => Promise<void>; onGuest: () => void }) {
   const [busy, setBusy] = useState(false);
-  return <Modal onClose={onClose} wide={false}>
+  return <Modal onClose={onClose} wide={false} closable>
     <div className="auth-modal-content join-identity-modal">
       <span className="modal-brand-icon"><Repeat size={22}/></span>
       <p className="section-overline">SWITCH PROFILE</p>
@@ -5531,7 +5535,7 @@ function GuestNameModal({ initialName, onClose, onSave }: { initialName: string;
     try { await onSave(fullName); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save your name. Please try again."); setSaving(false); }
   }
-  return <Modal onClose={onClose} wide={false}>
+  return <Modal onClose={onClose} wide={false} closable>
     <form className="auth-modal-content guest-modal-content" onSubmit={(event) => void submit(event)} noValidate>
       <div className="guest-modal-avatar-slot" aria-hidden="true">{clean(firstName) ? <ProfilePhoto key={Array.from(clean(firstName))[0]?.toUpperCase()} name={clean(firstName)} className="guest-modal-avatar" size={160}/> : null}</div>
       <p className="section-overline">CONTINUE AS GUEST</p>
@@ -5615,21 +5619,22 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
     finally { setBusy(false); }
   }
 
-  return <Modal onClose={onClose} wide={false}>
-    <div className="auth-modal-content"><span className="modal-brand-icon"><BrandLogo/></span><p className="section-overline">WELCOME TO MEET ENIHAKOLE</p><h2>{currentName ? "Change account" : verifyStep ? "Check your email" : "Good to have you here."}</h2><p className="modal-subtitle">{currentName ? "Choose another Google account to switch. Closing this keeps your current account active." : verifyStep ? `We sent a six-digit verification code to ${email}. It expires in 10 minutes.` : "Continue with Google first, or create an account using your first name, last name, and email address."}</p>
+  const signupForm = !currentName && emailMode && !verifyStep;
+  return <Modal onClose={onClose} wide={false} closable>
+    <div className={`auth-modal-content ${!currentName && emailMode ? "guest-modal-content auth-signup-mode" : ""}`}>{signupForm ? <div className="signup-avatar-slot">
+      <button type="button" className="signup-avatar-button" onClick={() => signupPhotoRef.current?.click()} aria-label={signupPhotoPreview ? "Change profile photo" : "Add profile photo"}>
+        {signupPhotoPreview || firstName.trim() ? <ProfilePhoto key={signupPhotoPreview ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={signupPhotoPreview || undefined} name={firstName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
+        <span className="signup-avatar-camera" aria-hidden="true"><Camera size={15}/></span>
+      </button>
+      <input ref={signupPhotoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void chooseSignupPhoto(file); }}/>
+    </div> : <span className="modal-brand-icon"><BrandLogo/></span>}<p className="section-overline">WELCOME TO MEET ENIHAKOLE</p><h2>{currentName ? "Change account" : verifyStep ? "Check your email" : "Good to have you here."}</h2><p className="modal-subtitle">{currentName ? "Choose another Google account to switch. Closing this keeps your current account active." : verifyStep ? `We sent a six-digit verification code to ${email}. It expires in 10 minutes.` : "Continue with Google first, or create an account using your first name, last name, and email address."}</p>
       {!currentName && emailMode ? <form className="form-stack auth-email-form" onSubmit={(event) => void (verifyStep ? verifyCode(event) : requestCode(event))}>
         {!verifyStep ? <>
-          <div className="signup-profile-photo-row">
-            <button type="button" className="signup-profile-photo-button" onClick={() => signupPhotoRef.current?.click()} aria-label="Add an optional profile photo">
-              <ProfilePhoto src={signupPhotoPreview || undefined} name={`${firstName} ${lastName}`.trim() || "Your profile"} size={112} className="signup-profile-photo"/>
-              <span><Plus size={13}/>{signupPhotoPreview ? "Change photo" : "Add photo (optional)"}</span>
-            </button>
-            <p>Your name and email are all that is required. You can add a photo now or later.</p>
-            <input ref={signupPhotoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void chooseSignupPhoto(file); }}/>
-          </div>
+          <div className="guest-modal-fields auth-signup-fields">
           <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="given-name" placeholder="First name" maxLength={40} required/></label>
           <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" placeholder="Last name" maxLength={40} required/></label>
-          <label><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="you@example.com" maxLength={254} required/></label>
+          <label className="auth-field-wide"><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="you@example.com" maxLength={254} required/></label>
+          </div>
           <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim() || !email.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending code…</> : <><Mail size={16}/> Send verification code</>}</button>
         </> : <>
           <label><span>Six-digit verification code</span><input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="000000" maxLength={6} required autoFocus/></label>
@@ -5683,7 +5688,7 @@ function DurationPicker({ value, onChange }: { value: string; onChange: (value: 
   const selected = DURATION_OPTIONS.find((item) => item.value === value) || DURATION_OPTIONS[3];
   return <div className="custom-picker-wrap" ref={wrapRef}><button type="button" className="custom-picker-trigger" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)}><Clock3 size={16}/><span>{selected.label}</span><ChevronRight size={15} className={open ? "picker-chevron-open" : "picker-chevron"}/></button>{open && <><button type="button" className="picker-dismiss" aria-label="Close duration options" onClick={() => setOpen(false)}/><div ref={popRef} className={`custom-picker-menu duration-picker-menu ${up ? "popover-up" : ""}`} role="listbox" aria-label="Meeting duration">{DURATION_OPTIONS.map((option) => <button type="button" key={option.value} role="option" aria-selected={value === option.value} className={value === option.value ? "custom-picker-option picker-option-active" : "custom-picker-option"} onClick={() => { onChange(option.value); setOpen(false); }}>{option.label}{value === option.value && <Check size={15}/>}</button>)}</div></>}</div>;
 }
-function TimePicker({ value, datePart, onChange }: { value: string; datePart: string; onChange: (value: string) => void }) {
+function TimePicker({ value, datePart, onChange, allowPast = false }: { value: string; datePart: string; onChange: (value: string) => void; allowPast?: boolean }) {
   const [open, setOpen] = useState(false);
   const hourRef = useRef<HTMLDivElement>(null);
   const minuteRef = useRef<HTMLDivElement>(null);
@@ -5695,7 +5700,7 @@ function TimePicker({ value, datePart, onChange }: { value: string; datePart: st
   const hour12 = h24 % 12 === 0 ? 12 : h24 % 12;
   const pad = (n: number) => String(n).padStart(2, "0");
   const to24 = (h: number, p: string) => (h % 12) + (p === "PM" ? 12 : 0);
-  const isPast = (hour: number, min: number) => datePart === localDateTimeValue(new Date()).slice(0, 10) && new Date(`${datePart}T${pad(hour)}:${pad(min)}:59`).getTime() < Date.now();
+  const isPast = (hour: number, min: number) => !allowPast && datePart === localDateTimeValue(new Date()).slice(0, 10) && new Date(`${datePart}T${pad(hour)}:${pad(min)}:59`).getTime() < Date.now();
   const emit = (hour: number, min: number) => onChange(`${pad(hour)}:${pad(min)}`);
   useEffect(() => {
     if (!open) return;
@@ -5709,7 +5714,7 @@ function TimePicker({ value, datePart, onChange }: { value: string; datePart: st
   const label = new Date(`2000-01-01T${pad(h24)}:${pad(minute)}:00`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return <div className="custom-picker-wrap time-picker-wrap" ref={wrapRef}><button type="button" className="custom-picker-trigger" aria-haspopup="dialog" aria-expanded={open} aria-label="Meeting time" onClick={() => setOpen((current) => !current)}><Clock3 size={16}/><span>{label}</span><ChevronRight size={15} className={open ? "picker-chevron-open" : "picker-chevron"}/></button>{open && <><button type="button" className="picker-dismiss" aria-label="Close time picker" onClick={() => setOpen(false)}/><div ref={popRef} className={`custom-calendar-popover time-popover ${up ? "popover-up" : ""}`} role="dialog" aria-label="Choose time"><div className="time-columns"><div className="time-column" ref={hourRef} role="listbox" aria-label="Hour">{Array.from({ length: 12 }, (_, index) => index + 1).map((h) => <button type="button" key={h} role="option" aria-selected={h === hour12} disabled={isPast(to24(h, period), 59)} className={h === hour12 ? "time-option time-option-active" : "time-option"} onClick={() => emit(to24(h, period), minute)}>{pad(h)}</button>)}</div><div className="time-column" ref={minuteRef} role="listbox" aria-label="Minute">{Array.from({ length: 60 }, (_, index) => index).map((m) => <button type="button" key={m} role="option" aria-selected={m === minute} disabled={isPast(h24, m)} className={m === minute ? "time-option time-option-active" : "time-option"} onClick={() => emit(h24, m)}>{pad(m)}</button>)}</div><div className="time-column time-column-period" role="listbox" aria-label="AM or PM">{["AM", "PM"].map((p) => <button type="button" key={p} role="option" aria-selected={p === period} disabled={isPast(to24(hour12, p), 59)} className={p === period ? "time-option time-option-active" : "time-option"} onClick={() => emit(to24(hour12, p), minute)}>{p}</button>)}</div></div><button type="button" className="button button-primary time-done" onClick={() => setOpen(false)}>Done</button></div></>}</div>;
 }
-function CustomDateTimePicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function CustomDateTimePicker({ value, onChange, allowPast = false }: { value: string; onChange: (value: string) => void; allowPast?: boolean }) {
   const datePart = value.slice(0, 10);
   const timePart = value.slice(11, 16) || "12:00";
   const selectedDate = new Date(`${datePart || localDateTimeValue(new Date()).slice(0, 10)}T12:00:00`);
@@ -5723,18 +5728,19 @@ function CustomDateTimePicker({ value, onChange }: { value: string; onChange: (v
   const dayCount = new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 0).getDate();
   const today = localDateTimeValue(new Date()).slice(0, 10);
   const updateDate = (date: string) => onChange(`${date}T${timePart}`);
-  return <div className="custom-datetime"><div className="custom-datetime-row"><div className="custom-picker-wrap date-picker-wrap" ref={calendarWrapRef}><button type="button" className="custom-picker-trigger" onClick={() => setCalendarOpen((current) => !current)} aria-expanded={calendarOpen}><CalendarDays size={16}/><span>{selectedDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span><ChevronRight size={15} className={calendarOpen ? "picker-chevron-open" : "picker-chevron"}/></button>{calendarOpen && <><button type="button" className="picker-dismiss" aria-label="Close calendar" onClick={() => setCalendarOpen(false)}/><div ref={calendarPopRef} className={`custom-calendar-popover ${calendarUp ? "popover-up" : ""}`}><div className="calendar-month-row"><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() - 1, 1))} aria-label="Previous month"><ChevronLeft size={16}/></button><b>{shownMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</b><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 1))} aria-label="Next month"><ChevronRight size={16}/></button></div><div className="calendar-weekdays">{["S", "M", "T", "W", "T", "F", "S"].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="calendar-days">{Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`}/>)}{Array.from({ length: dayCount }, (_, index) => { const day = index + 1; const date = `${shownMonth.getFullYear()}-${String(shownMonth.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`; const isPast = date < today; return <button type="button" key={date} disabled={isPast} className={`${date === datePart ? "calendar-day-active" : ""} ${date === today ? "calendar-day-today" : ""}`} onClick={() => { updateDate(date); setCalendarOpen(false); }}>{day}</button>; })}</div></div></>}</div><TimePicker value={timePart} datePart={datePart} onChange={(time) => onChange(`${datePart}T${time}`)} /></div><input className="visually-hidden-date-value" type="datetime-local" value={value} onChange={(event) => onChange(event.target.value)} min={localDateTimeValue(new Date(Date.now() - 60_000))} tabIndex={-1} aria-hidden="true"/></div>;
+  return <div className="custom-datetime"><div className="custom-datetime-row"><div className="custom-picker-wrap date-picker-wrap" ref={calendarWrapRef}><button type="button" className="custom-picker-trigger" onClick={() => setCalendarOpen((current) => !current)} aria-expanded={calendarOpen}><CalendarDays size={16}/><span>{selectedDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span><ChevronRight size={15} className={calendarOpen ? "picker-chevron-open" : "picker-chevron"}/></button>{calendarOpen && <><button type="button" className="picker-dismiss" aria-label="Close calendar" onClick={() => setCalendarOpen(false)}/><div ref={calendarPopRef} className={`custom-calendar-popover ${calendarUp ? "popover-up" : ""}`}><div className="calendar-month-row"><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() - 1, 1))} aria-label="Previous month"><ChevronLeft size={16}/></button><b>{shownMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</b><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 1))} aria-label="Next month"><ChevronRight size={16}/></button></div><div className="calendar-weekdays">{["S", "M", "T", "W", "T", "F", "S"].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="calendar-days">{Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`}/>)}{Array.from({ length: dayCount }, (_, index) => { const day = index + 1; const date = `${shownMonth.getFullYear()}-${String(shownMonth.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`; const isPast = !allowPast && date < today; return <button type="button" key={date} disabled={isPast} className={`${date === datePart ? "calendar-day-active" : ""} ${date === today ? "calendar-day-today" : ""}`} onClick={() => { updateDate(date); setCalendarOpen(false); }}>{day}</button>; })}</div></div></>}</div><TimePicker allowPast={allowPast} value={timePart} datePart={datePart} onChange={(time) => onChange(`${datePart}T${time}`)} /></div><input className="visually-hidden-date-value" type="datetime-local" value={value} onChange={(event) => onChange(event.target.value)} min={localDateTimeValue(new Date(Date.now() - 60_000))} tabIndex={-1} aria-hidden="true"/></div>;
 }
 
-function ScheduleModal({ onClose, onCreated }: { onClose: () => void; onCreated: (meeting: Meeting, shareUrl: string) => void }) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [meetingType, setMeetingType] = useState<"meeting" | "prayer" | null>(null);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [startsAt, setStartsAt] = useState(localDateTimeValue(new Date(Date.now() + 15 * 60_000)));
-  const [durationMinutes, setDurationMinutes] = useState("60");
-  const [thumbnailUrl, setThumbnailUrl] = useState("");
-  const [thumbnailPreview, setThumbnailPreview] = useState("");
+function ScheduleModal({ onClose, onCreated, editing, onSaved }: { onClose: () => void; onCreated: (meeting: Meeting, shareUrl: string) => void; editing?: Meeting; onSaved?: (meeting: Meeting) => void }) {
+  // Edit mode: the host reopens the same sheet with the saved details, starting at the details step (type is fixed).
+  const [step, setStep] = useState<1 | 2 | 3>(editing ? 2 : 1);
+  const [meetingType, setMeetingType] = useState<"meeting" | "prayer" | null>(editing ? editing.meetingType : null);
+  const [title, setTitle] = useState(editing?.title || "");
+  const [description, setDescription] = useState(editing?.description || "");
+  const [startsAt, setStartsAt] = useState(editing ? localDateTimeValue(new Date(editing.startsAt)) : localDateTimeValue(new Date(Date.now() + 15 * 60_000)));
+  const [durationMinutes, setDurationMinutes] = useState(editing ? String(editing.durationMinutes) : "60");
+  const [thumbnailUrl, setThumbnailUrl] = useState(editing?.thumbnailUrl || "");
+  const [thumbnailPreview, setThumbnailPreview] = useState(editing?.thumbnailUrl || "");
   const [thumbnailBusy, setThumbnailBusy] = useState(false);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -5779,8 +5785,9 @@ function ScheduleModal({ onClose, onCreated }: { onClose: () => void; onCreated:
     if (!meetingType) { setStep(1); setError("Choose whether this is a prayer or a meeting."); return; }
     if (title.trim().length < 3 || description.trim().length < 3) { setStep(2); setError("Enter both a meeting title and description."); return; }
     const startMillis = new Date(startsAt).getTime();
-    if (!startsAt || !Number.isFinite(startMillis) || startMillis <= Date.now() + 30_000) {
-      setError("Choose a valid date and time at least 30 seconds in the future."); return;
+    const keepsSavedTime = Boolean(editing) && (editing!.status !== "scheduled" || startMillis === new Date(localDateTimeValue(new Date(editing!.startsAt))).getTime());
+    if (!startsAt || !Number.isFinite(startMillis) || (!keepsSavedTime && startMillis <= Date.now() + 30_000)) {
+      setError(editing && editing.status !== "scheduled" ? "Choose a valid date and time." : "Choose a valid date and time at least 30 seconds in the future."); return;
     }
     const duration = Number(durationMinutes);
     if (!Number.isInteger(duration) || duration < 15 || duration > 240) {
@@ -5788,6 +5795,15 @@ function ScheduleModal({ onClose, onCreated }: { onClose: () => void; onCreated:
     }
     setBusy(true);
     try {
+      if (editing) {
+        // Keep the exact saved instant when the host did not touch the time, so nothing shifts by seconds.
+        const unchangedTime = startMillis === new Date(localDateTimeValue(new Date(editing.startsAt))).getTime();
+        const saved = await api.updateMeeting(editing.slug, { title: title.trim(), description: description.trim(), startsAt: unchangedTime ? editing.startsAt : new Date(startMillis).toISOString(), durationMinutes: duration, thumbnailUrl });
+        onSaved?.(saved.meeting);
+        window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: `${meetingType === "prayer" ? "Prayer" : "Meeting"} updated.` } }));
+        onClose();
+        return;
+      }
       const result = await api.createMeeting({
         title: title.trim(), description: description.trim(), startsAt: new Date(startMillis).toISOString(),
         durationMinutes: duration, timezone, meetingType, thumbnailUrl,
@@ -5815,8 +5831,8 @@ function ScheduleModal({ onClose, onCreated }: { onClose: () => void; onCreated:
     {!created ? <div className="schedule-modal-content">
       <div className="modal-heading-row"><span className="modal-brand-icon"><CalendarClock size={22}/></span><button className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={19}/></button></div>
       <div className="modal-scroll-body">
-        <p className="section-overline">{meetingType === "prayer" ? "CREATE A PRAYER" : meetingType === "meeting" ? "CREATE A MEETING" : "CREATE A PRAYER OR MEETING"}</p>
-        <h2>{step === 1 ? "What would you like to create?" : step === 2 ? (meetingType === "prayer" ? "Describe your Online Prayer." : "Give your meeting a name.") : "Choose when to meet."}</h2>
+        <p className="section-overline">{editing ? (meetingType === "prayer" ? "EDIT PRAYER" : "EDIT MEETING") : meetingType === "prayer" ? "CREATE A PRAYER" : meetingType === "meeting" ? "CREATE A MEETING" : "CREATE A PRAYER OR MEETING"}</p>
+        <h2>{step === 1 ? "What would you like to create?" : step === 2 ? (editing ? (meetingType === "prayer" ? "Update your Online Prayer." : "Update your meeting.") : meetingType === "prayer" ? "Describe your Online Prayer." : "Give your meeting a name.") : "Choose when to meet."}</h2>
         <p className="modal-subtitle">{step === 1 ? "Choose whether to create a prayer or a meeting." : step === 2 ? "Add a clear title and a short description for participants." : "Set the date, time, and planned duration. Joining opens automatically at the scheduled start."}</p>
         {step === 1 && <div className="gathering-type-options" role="group" aria-label="Session type">
           <button type="button" className={`gathering-type-card ${meetingType === "meeting" ? "is-selected" : ""}`} aria-pressed={meetingType === "meeting"} onClick={() => { setMeetingType("meeting"); setError(""); }}><span><Users size={22}/></span><b>Meeting</b><small>Private meeting accessible through its invitation link.</small></button>
@@ -5833,21 +5849,21 @@ function ScheduleModal({ onClose, onCreated }: { onClose: () => void; onCreated:
           {thumbnailPreview && <button type="button" className="meeting-cover-remove" onClick={() => { setThumbnailPreview(""); setThumbnailUrl(""); }}>Remove cover image</button>}
         </div>}
         {step === 3 && <form id="schedule-form" onSubmit={(event) => event.preventDefault()} className="form-stack schedule-form">
-          <div className="form-row"><label className="field-label">Date and time<CustomDateTimePicker value={startsAt} onChange={setStartsAt}/></label><label className="field-label">Duration<DurationPicker value={durationMinutes} onChange={setDurationMinutes}/></label></div>
+          <div className="form-row"><label className="field-label">Date and time<CustomDateTimePicker value={startsAt} onChange={setStartsAt} allowPast={Boolean(editing && editing.status !== "scheduled")}/></label><label className="field-label">Duration<DurationPicker value={durationMinutes} onChange={setDurationMinutes}/></label></div>
           <div className="gathering-visibility-note"><ShieldCheck size={17}/><span>{meetingType === "prayer" ? "Online Prayer will be publicly listed for everyone to discover." : "This Meeting stays private. Only people with its unique invitation link can open it."}</span></div>
           <small className="modal-timezone"><Clock3 size={14}/>{timezone}</small>
         </form>}
         {error && <div className="inline-error" role="alert">{error}</div>}
       </div>
       <div className="schedule-modal-footer schedule-step-footer">
-        {step > 1 ? <button className="button button-soft" type="button" onClick={() => { setStep((step - 1) as 1 | 2); setError(""); }} disabled={busy}><ChevronLeft size={16}/> Back</button> : <button className="button button-soft" type="button" onClick={onClose}>Cancel</button>}
-        {step < 3 ? <button key="schedule-continue" className="button button-primary" type="button" onClick={nextStep} disabled={(step === 1 && !meetingType) || (step === 2 && thumbnailBusy)}>Continue <ArrowRight size={15}/></button> : <button key="schedule-create" className="button button-primary" type="button" onClick={() => void submit()} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin"/> : meetingType === "prayer" ? <HeartHandshake size={16}/> : <CalendarDays size={16}/>} {busy ? "Creating…" : meetingType === "prayer" ? "Schedule Online Prayer" : "Create Meeting"} <ArrowRight size={15}/></button>}
+        {step > (editing ? 2 : 1) ? <button className="button button-soft" type="button" onClick={() => { setStep((step - 1) as 1 | 2); setError(""); }} disabled={busy}><ChevronLeft size={16}/> Back</button> : <button className="button button-soft" type="button" onClick={onClose}>Cancel</button>}
+        {step < 3 ? <button key="schedule-continue" className="button button-primary" type="button" onClick={nextStep} disabled={(step === 1 && !meetingType) || (step === 2 && thumbnailBusy)}>Continue <ArrowRight size={15}/></button> : <button key="schedule-create" className="button button-primary" type="button" onClick={() => void submit()} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin"/> : editing ? <Check size={16}/> : meetingType === "prayer" ? <HeartHandshake size={16}/> : <CalendarDays size={16}/>} {busy ? (editing ? "Saving…" : "Creating…") : editing ? "Save changes" : meetingType === "prayer" ? "Schedule Online Prayer" : "Create Meeting"} <ArrowRight size={15}/></button>}
       </div>
     </div> : <div className="schedule-success"><div className="modal-scroll-body"><span className="success-icon"><CheckCircle2 size={27}/></span><p className="section-overline">YOUR INVITATION IS READY</p><h2>It's all set.</h2><p className="modal-subtitle">{created.meeting.meetingType === "prayer" ? "Your Online Prayer is listed publicly. Share the invitation too." : "Your private meeting is ready. Only people with this invitation link can open it."}</p><div className="success-meeting-preview"><img src={meetingImage(created.meeting)} alt="Meeting cover"/><div><b>{created.meeting.title}</b><small>{formatDate(created.meeting.startsAt, {}, created.meeting.timezone)} · {created.meeting.durationMinutes} min</small></div></div><div className="share-url-box"><Link2 size={15}/><span>{created.shareUrl}</span><button className="icon-button" onClick={copyShare} aria-label="Copy link"><Copy size={15}/></button></div></div><div className="success-actions modal-footer-fixed"><button className="button button-primary button-full" onClick={() => void shareMeeting()}><Share2 size={16}/> Share invitation</button><Link className="button button-soft button-full" to={`/meeting/${created.meeting.slug}`} onClick={onClose}>Open {meetingType === "prayer" ? "prayer" : "meeting"} page <ArrowRight size={16}/></Link><button className="text-action centered-action" onClick={onClose}>Back to workspace</button></div></div>}
   </Modal>;
 }
 
-function Modal({ children, onClose, wide = true, solidTop = false }: { children: ReactNode; onClose: () => void; wide?: boolean; solidTop?: boolean }) {
+function Modal({ children, onClose, wide = true, solidTop = false, closable = false }: { children: ReactNode; onClose: () => void; wide?: boolean; solidTop?: boolean; closable?: boolean }) {
   const panelRef = useRef<HTMLElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const closingRef = useRef(false);
@@ -5922,7 +5938,7 @@ function Modal({ children, onClose, wide = true, solidTop = false }: { children:
     else { offset.current = 0; paint(true); }
   };
 
-  return <div ref={backdropRef} className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}><section ref={panelRef} className={`modal-panel ${wide ? "modal-panel-wide" : "modal-panel-narrow"} ${solidTop ? "modal-panel-solid-top" : ""}`} role="dialog" aria-modal="true" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}><div className="modal-drag-handle" aria-hidden="true"><span/></div>{children}</section></div>;
+  return <div ref={backdropRef} className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}><section ref={panelRef} className={`modal-panel ${wide ? "modal-panel-wide" : "modal-panel-narrow"} ${solidTop ? "modal-panel-solid-top" : ""}`} role="dialog" aria-modal="true" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}><div className="modal-drag-handle" aria-hidden="true"><span/></div>{closable && <button type="button" className="icon-button modal-sheet-close" onClick={requestClose} aria-label="Close dialog"><X size={19}/></button>}{children}</section></div>;
 }
 function StandaloneLoading({ label }: { label: string }) {
   return <div className="standalone-state"><span className="modal-brand-icon"><BrandLogo/></span><LoaderCircle size={22} className="spin"/><p>{label}</p></div>;

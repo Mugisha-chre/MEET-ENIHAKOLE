@@ -295,6 +295,59 @@ router.post("/", requireRegisteredAuth, requireAuth, async (req, res) => {
   }
 });
 
+const updateMeetingSchema = z.object({
+  title: z.string().trim().min(3, "Give your meeting a title of at least 3 characters.").max(120),
+  description: z.string().trim().min(3, "Enter a short description of at least 3 characters.").max(1000),
+  startsAt: z.string().datetime({ offset: true }),
+  durationMinutes: z.coerce.number().int().min(15).max(240),
+  thumbnailUrl: z.string().trim().max(2000).optional().default(""),
+});
+
+// The host (or a current system admin) can edit a prayer or meeting at any time, even after it has ended.
+router.patch("/:slug", requireRegisteredAuth, requireAuth, async (req, res) => {
+  const parsed = updateMeetingSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Check the details." });
+  try {
+    const meeting = await Meeting.findOne({ slug: req.params.slug });
+    if (!meeting) return res.status(404).json({ error: "Meeting not found." });
+    let allowed = String(meeting.owner) === req.auth!.userId;
+    if (!allowed) {
+      const actor = await User.findById(req.auth!.userId).select("email platformRole accountStatus").lean();
+      allowed = Boolean(actor && actor.accountStatus !== "suspended" && actor.platformRole === "system_admin" && actor.email && isAllowlistedSystemAdminEmail(actor.email));
+    }
+    if (!allowed) return res.status(403).json({ error: "Only the host can edit this." });
+    if (meeting.status === "cancelled") return res.status(409).json({ error: "A cancelled session cannot be edited." });
+    const startsAt = new Date(parsed.data.startsAt);
+    if (!Number.isFinite(startsAt.getTime())) return res.status(400).json({ error: "Choose a valid start date and time." });
+    const timeChanged = startsAt.getTime() !== new Date(meeting.startsAt).getTime();
+    if (meeting.status === "scheduled" && timeChanged && startsAt.getTime() <= Date.now() + 30_000) {
+      return res.status(400).json({ error: "Schedule it at least 30 seconds in the future." });
+    }
+    const maxDuration = Number(process.env.MEETING_MAX_DURATION_MINUTES || 240);
+    if (parsed.data.durationMinutes > maxDuration) return res.status(400).json({ error: `Sessions can be up to ${maxDuration} minutes long.` });
+    let normalizedThumbnail = "";
+    const rawThumbnail = parsed.data.thumbnailUrl.trim();
+    if (rawThumbnail) {
+      try {
+        const url = new URL(rawThumbnail);
+        if (url.protocol !== "https:") return res.status(400).json({ error: "The thumbnail image URL must use HTTPS." });
+        normalizedThumbnail = url.toString();
+      } catch { return res.status(400).json({ error: "Enter a valid thumbnail image URL." }); }
+    }
+    meeting.title = parsed.data.title;
+    meeting.description = parsed.data.description;
+    meeting.startsAt = startsAt;
+    meeting.durationMinutes = parsed.data.durationMinutes;
+    meeting.thumbnailUrl = normalizedThumbnail;
+    await meeting.save();
+    void PlatformEvent.create({ category: "meeting", action: "meeting_updated", actorId: req.auth!.userId, actorName: req.auth!.displayName, meetingSlug: meeting.slug, detail: { meetingType: meeting.meetingType, status: meeting.status } }).catch(() => undefined);
+    return res.json({ meeting: publicMeeting(meeting, req.auth!.userId) });
+  } catch (error) {
+    console.error("[meetings/update] failed", error);
+    return res.status(500).json({ error: "Could not save your changes." });
+  }
+});
+
 router.get("/:slug/notes", requireAuth, async (req, res) => {
   try {
     if (req.auth!.isGuest && req.auth!.meetingSlug !== req.params.slug) return res.status(403).json({ error: "This guest session belongs to another meeting." });
