@@ -5620,8 +5620,8 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
   }
 
   const signupForm = !currentName && emailMode && !verifyStep;
-  return <Modal onClose={onClose} wide={false} closable>
-    <div className={`auth-modal-content ${!currentName && emailMode ? "guest-modal-content auth-signup-mode" : ""}`}>{signupForm && <span className="modal-brand-icon signup-corner-logo" aria-hidden="true"><BrandLogo/></span>}{signupForm ? <div className="signup-avatar-slot">
+  return <Modal onClose={onClose} wide={false} closable={!(emailMode && !currentName)}>
+    <div className={`auth-modal-content ${!currentName && emailMode ? "guest-modal-content auth-signup-mode" : ""}`}>{signupForm ? <div className="signup-avatar-slot">
       <button type="button" className="signup-avatar-button" onClick={() => signupPhotoRef.current?.click()} aria-label={signupPhotoPreview ? "Change profile photo" : "Add profile photo"}>
         {signupPhotoPreview || firstName.trim() ? <ProfilePhoto key={signupPhotoPreview ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={signupPhotoPreview || undefined} name={firstName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
         <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>

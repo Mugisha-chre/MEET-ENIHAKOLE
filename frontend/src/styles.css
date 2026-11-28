@@ -4536,3 +4536,16 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
 .prayer-filter-choices button { min-height: 56px; min-width: 0; padding: 8px 12px; border-radius: 12px; font-size: 13px; align-content: center; }
 .prayer-filter-choices button small { font-size: 10.5px; white-space: nowrap; }
 @media (max-width: 420px) { .prayer-filter-choices { grid-template-columns: 1fr 1fr !important; } }
+
+/* ===== Final round: choice-button never flashes white; invitation status bottom-right ===== */
+.guest-continue-button, .guest-continue-button:hover, .guest-continue-button:active, .guest-continue-button:focus, .guest-continue-button:focus-visible { background: linear-gradient(145deg, #5c1a32, #3f1424) !important; border-color: rgba(222,120,150,.42) !important; color: #fbe9ee !important; transition: none !important; outline: none; box-shadow: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+:root[data-theme="light"] .guest-continue-button, :root[data-theme="light"] .guest-continue-button:hover, :root[data-theme="light"] .guest-continue-button:active, :root[data-theme="light"] .guest-continue-button:focus, :root[data-theme="light"] .guest-continue-button:focus-visible { background: linear-gradient(145deg, #7c2c48, #5e1f35) !important; border-color: rgba(143,33,65,.4) !important; color: #fff4f7 !important; }
+.guest-continue-button:active { transform: scale(.985); }
+
+.join-cover-thumb .thumb-corner { position: absolute; inset: 0; max-width: none; display: block; pointer-events: none; }
+.join-cover-thumb .thumb-corner .thumb-share-button { position: absolute; top: 12px; right: 12px; bottom: auto; left: auto; pointer-events: auto; }
+.join-cover-thumb .thumb-corner .meeting-status.thumb-status { position: absolute; right: 12px; bottom: 12px; left: auto; top: auto; }
+@media (max-width: 720px) {
+  .join-cover-thumb .thumb-corner .thumb-share-button { top: 9px; right: 9px; }
+  .join-cover-thumb .thumb-corner .meeting-status.thumb-status { right: 9px; bottom: 9px; }
+}
