@@ -36,8 +36,9 @@ const profilePictureSchema = z.object({ dataUrl: z.string().max(12 * 1024 * 1024
 let googleClient: OAuth2Client | null = null;
 
 const emailRequestSchema = z.object({
-  firstName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
-  lastName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
+  // Names are optional so an existing account can continue with just its email; they are required only to create a new account.
+  firstName: z.string().trim().max(40).regex(/^[^<>\u0000-\u001f]*$/).optional().default(""),
+  lastName: z.string().trim().max(40).regex(/^[^<>\u0000-\u001f]*$/).optional().default(""),
   email: z.string().trim().email().max(254),
 });
 const emailVerifySchema = emailRequestSchema.extend({ code: z.string().trim().regex(/^\d{6}$/) });
@@ -102,14 +103,16 @@ router.post("/register/request-code", emailCodeRequestLimiter, async (req, res) 
   if (!parsed.success) return res.status(400).json({ error: "Enter a valid first name, last name, and email address." });
   const email = parsed.data.email.toLowerCase();
   try {
-    const existing = await User.findOne({ email }).select("accountStatus").lean();
+    const existing = await User.findOne({ email }).select("accountStatus displayName").lean();
     if (existing?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
+    if (!existing && (!parsed.data.firstName || !parsed.data.lastName)) return res.status(404).json({ error: "No account was found for this email. Enter your first and last name to create one." });
+    const greetingName = parsed.data.firstName || String(existing?.displayName || "").trim().split(/\s+/)[0] || "there";
     const recent = await EmailVerification.findOne({ email }).select("sentAt").lean();
     if (recent?.sentAt && Date.now() - new Date(recent.sentAt).getTime() < 45_000) return res.status(429).json({ error: "A code was sent recently. Check your inbox before requesting another." });
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     const codeHash = emailCodeHash(email, code);
-    await EmailVerification.findOneAndUpdate({ email }, { $set: { email, codeHash, firstName: parsed.data.firstName, lastName: parsed.data.lastName, expiresAt: new Date(Date.now() + 10 * 60_000), attempts: 0, sentAt: new Date() } }, { upsert: true, new: true, setDefaultsOnInsert: true });
-    await deliverEmailCode(email, parsed.data.firstName, code);
+    await EmailVerification.findOneAndUpdate({ email }, { $set: { email, codeHash, firstName: greetingName, lastName: parsed.data.lastName || "-", expiresAt: new Date(Date.now() + 10 * 60_000), attempts: 0, sentAt: new Date() } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    await deliverEmailCode(email, greetingName, code);
     return res.json({ success: true, expiresInSeconds: 600, message: "A six-digit verification code has been sent to your email." });
   } catch (error) {
     console.error("[auth/register/request-code] failed", error instanceof Error ? error.message : error);
@@ -133,6 +136,7 @@ router.post("/register/verify-code", emailCodeVerifyLimiter, async (req, res) =>
     }
     let user = await User.findOne({ email });
     if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
+    if (!user && (!parsed.data.firstName || !parsed.data.lastName)) return res.status(404).json({ error: "No account was found for this email. Enter your first and last name to create one." });
     if (!user) {
       const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
       user = await User.create({ email, displayName, picture: "", platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" });

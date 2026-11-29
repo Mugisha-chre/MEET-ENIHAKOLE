@@ -759,21 +759,24 @@ function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: (
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update your profile."); }
     finally { setBusy(false); }
   }
-  return <Modal onClose={onClose} wide={false} solidTop>
-    <form className="auth-modal-content profile-edit-content" onSubmit={save}>
-      <span className="modal-brand-icon"><UserRound size={22}/></span>
+  return <Modal onClose={onClose} wide={false} solidTop closable>
+    <form className="auth-modal-content guest-modal-content auth-signup-mode profile-edit-content" onSubmit={save}>
+      <div className="signup-avatar-slot">
+        <button type="button" className="signup-avatar-button" onClick={() => inputRef.current?.click()} aria-label="Change profile photo">
+          <ProfilePhoto key={photoPreview ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={photoPreview || undefined} name={`${firstName} ${lastName}`.trim() || user.displayName} className="signup-avatar" size={256}/>
+          <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
+        </button>
+        <input ref={inputRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }}/>
+      </div>
       <p className="section-overline">YOUR ACCOUNT</p>
       <h2>Edit profile</h2>
       <p className="modal-subtitle">Update the name and optional photo other participants see in prayers.</p>
-      <button type="button" className="profile-edit-photo" onClick={() => inputRef.current?.click()} aria-label="Change profile photo">
-        <ProfilePhoto src={photoPreview} name={`${firstName} ${lastName}`} size={256}/>
-        <span><Plus size={15}/> Change photo</span>
-      </button>
-      <input ref={inputRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void choosePhoto(event.target.files?.[0])}/>
-      <div className="form-stack">
-        <label className="field-label">First name<input value={firstName} onChange={(event) => setFirstName(event.target.value)} maxLength={40} required autoComplete="given-name"/></label>
-        <label className="field-label">Last name<input value={lastName} onChange={(event) => setLastName(event.target.value)} maxLength={40} required autoComplete="family-name"/></label>
-        <label className="field-label">Email<input value={user.email} readOnly aria-readonly="true"/></label>
+      <div className="form-stack auth-email-form">
+        <div className="guest-modal-fields auth-signup-fields">
+          <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} maxLength={40} required autoComplete="given-name" placeholder="First name"/></label>
+          <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} maxLength={40} required autoComplete="family-name" placeholder="Last name"/></label>
+          <label className="auth-field-wide"><span>Email address</span><input value={user.email} readOnly aria-readonly="true"/></label>
+        </div>
         {error && <div className="inline-error" role="alert">{error}</div>}
         <div className="profile-edit-actions"><button type="button" className="button button-soft" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin"/> : <Check size={16}/>} Save profile</button></div>
       </div>
@@ -5546,8 +5549,8 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
     } finally { setBusy(false); }
   }
 
-  async function requestCode(event: FormEvent) {
-    event.preventDefault();
+  async function requestCode(event?: FormEvent) {
+    event?.preventDefault();
     if (busy) return;
     setBusy(true); setError("");
     try {
@@ -5594,9 +5597,11 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
           <label className="auth-field-wide"><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="you@example.com" maxLength={254} required/></label>
           </div>
           <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim() || !email.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending code…</> : <><Mail size={16}/> Send verification code</>}</button>
+          <button type="button" className="guest-continue-button auth-continue-email" disabled={busy || !/^\S+@\S+\.\S+$/.test(email.trim())} onClick={() => void requestCode()}><LogIn size={17}/><span>Continue with email</span></button>
+          <p className="auth-continue-hint">Already have an account? Enter just your email and continue.</p>
         </> : <>
           <label><span>Six-digit verification code</span><input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="000000" maxLength={6} required autoFocus/></label>
-          <button type="submit" className="button button-primary button-full" disabled={busy || code.length !== 6}>{busy ? <><LoaderCircle size={16} className="spin"/> Verifying…</> : "Verify and create account"}</button>
+          <button type="submit" className="button button-primary button-full" disabled={busy || code.length !== 6}>{busy ? <><LoaderCircle size={16} className="spin"/> Verifying…</> : (firstName.trim() && lastName.trim() ? "Verify and create account" : "Verify and continue")}</button>
           <button type="button" className="text-action centered-action" onClick={() => { setVerifyStep(false); setCode(""); setError(""); }}>Change email or names</button>
           <button type="button" className="text-action centered-action" disabled={busy} onClick={() => void api.requestEmailCode(firstName.trim(), lastName.trim(), email.trim()).then(() => window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new code has been sent." } }))).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not resend the code."))}>Resend code</button>
         </>}
@@ -5857,6 +5862,41 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
     document.addEventListener("keydown", onKeyDown);
     document.body.classList.add("modal-open");
     return () => { document.removeEventListener("keydown", onKeyDown); document.body.classList.remove("modal-open"); cancelAnimationFrame(frame.current); };
+  }, []);
+
+  // Phones: lift the sheet above the on-screen keyboard and keep the field being typed in visible.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let raf = 0; let scrollTimer = 0;
+    const isField = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.matches("input:not([type=file]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable='true']");
+    const apply = () => {
+      const backdrop = backdropRef.current; const panel = panelRef.current;
+      if (!backdrop || !panel) return;
+      const focused = document.activeElement;
+      const inside = isField(focused) && panel.contains(focused);
+      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      const lift = window.innerWidth <= 720 && inside && inset > 90 ? Math.round(inset) : 0;
+      backdrop.style.paddingBottom = lift ? `${lift}px` : "";
+      panel.style.maxHeight = lift ? `${Math.max(240, viewport.height - 12)}px` : "";
+      if (lift && inside) {
+        window.clearTimeout(scrollTimer);
+        scrollTimer = window.setTimeout(() => { (document.activeElement as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" }); }, 120);
+      }
+    };
+    const schedule = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(apply); };
+    const onFocusOut = () => window.setTimeout(schedule, 160);
+    viewport.addEventListener("resize", schedule, { passive: true });
+    viewport.addEventListener("scroll", schedule, { passive: true });
+    document.addEventListener("focusin", schedule);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      cancelAnimationFrame(raf); window.clearTimeout(scrollTimer);
+      viewport.removeEventListener("resize", schedule); viewport.removeEventListener("scroll", schedule);
+      document.removeEventListener("focusin", schedule); document.removeEventListener("focusout", onFocusOut);
+      if (backdropRef.current) backdropRef.current.style.paddingBottom = "";
+      if (panelRef.current) panelRef.current.style.maxHeight = "";
+    };
   }, []);
 
   const onTouchStart = (event: ReactTouchEvent) => {

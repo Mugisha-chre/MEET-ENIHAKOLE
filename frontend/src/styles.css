@@ -4554,16 +4554,16 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
 .mobile-pill-nav { display: none; }
 @media (max-width: 720px) {
   .mobile-pill-nav {
-    --mpn-glass: rgba(255, 255, 255, .13); --mpn-glass-2: rgba(255, 255, 255, .06); --mpn-edge: rgba(255, 255, 255, .30); --mpn-icon: rgba(255, 255, 255, .92); --mpn-shadow: rgba(0, 0, 0, .16);
+    --mpn-glass: rgba(255, 255, 255, .11); --mpn-glass-2: rgba(255, 255, 255, .04); --mpn-edge: rgba(8, 3, 5, .78); --mpn-hi: rgba(255, 255, 255, .07); --mpn-icon: rgba(255, 255, 255, .92); --mpn-shadow: rgba(0, 0, 0, .28);
     --mpn-accent: #8f2141; --mpn-accent-2: #b02d50; --mpn-step: 48px;
     position: fixed; z-index: 22; left: calc(14px + env(safe-area-inset-left, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); right: auto; width: auto;
     display: block; box-sizing: border-box; padding: 0; border-radius: 999px; background: transparent; border: 0; box-shadow: none; -webkit-tap-highlight-color: transparent;
   }
-  :root[data-theme="light"] .mobile-pill-nav { --mpn-glass: rgba(255, 255, 255, .62); --mpn-glass-2: rgba(255, 255, 255, .42); --mpn-edge: rgba(255, 255, 255, .85); --mpn-icon: #6a2e41; --mpn-shadow: rgba(91, 42, 57, .18); }
+  :root[data-theme="light"] .mobile-pill-nav { --mpn-glass: rgba(255, 255, 255, .62); --mpn-glass-2: rgba(255, 255, 255, .42); --mpn-edge: rgba(255, 255, 255, .85); --mpn-hi: rgba(255, 255, 255, .35); --mpn-icon: #6a2e41; --mpn-shadow: rgba(91, 42, 57, .18); }
   .mpn-pill {
     position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 52px; padding: 5px; border-radius: 999px;
     background: linear-gradient(120deg, var(--mpn-glass), var(--mpn-glass-2));
-    border: 1px solid var(--mpn-edge); box-shadow: 0 6px 18px var(--mpn-shadow), inset 0 1px 0 rgba(255, 255, 255, .35);
+    border: 1px solid var(--mpn-edge); box-shadow: 0 6px 18px var(--mpn-shadow), inset 0 1px 0 var(--mpn-hi);
     -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
   }
   .mpn-pill.mpn-has-create { --mpn-step: 96px; }
@@ -4594,3 +4594,27 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
   .mpn-create:active { transform: scale(.92); }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) { .mpn-thumb { transition: none; } .mpn-item.mpn-item-active span { animation: none; } }
+
+/* Auth / profile sheets: tiny focus ring (like the create-prayer sheet) that follows the theme, and the continue-with-email hint. */
+.auth-modal-content input:focus, .auth-modal-content input:focus-visible, .auth-modal-content textarea:focus, .auth-modal-content textarea:focus-visible,
+.guest-modal-fields input:focus, .guest-modal-fields input:focus-visible, .auth-email-form input:focus, .auth-email-form input:focus-visible { outline: none; border-color: #d6a0b2; box-shadow: 0 0 0 1px rgba(214, 160, 178, .38); }
+:root[data-theme="light"] .auth-modal-content input:focus, :root[data-theme="light"] .auth-modal-content input:focus-visible,
+:root[data-theme="light"] .guest-modal-fields input:focus, :root[data-theme="light"] .guest-modal-fields input:focus-visible,
+:root[data-theme="light"] .auth-email-form input:focus, :root[data-theme="light"] .auth-email-form input:focus-visible { border-color: #8f2141; box-shadow: 0 0 0 1px rgba(143, 33, 65, .28); }
+.auth-continue-email { margin-top: 2px; }
+.auth-continue-hint { margin: 2px 0 0; text-align: center; color: var(--muted, #8a707b); font-size: 11.5px; line-height: 1.4; }
+.auth-continue-email:disabled { opacity: .55; cursor: not-allowed; }
+/* Edit profile uses the same layout as account creation. */
+.profile-edit-content { text-align: left; }
+.profile-edit-content .auth-signup-fields { margin: 14px 0 14px; }
+.profile-edit-content input[readonly] { opacity: .72; cursor: not-allowed; }
+.profile-edit-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
+.profile-edit-actions .button { width: 100%; min-height: 46px; justify-content: center; }
+.profile-edit-content .signup-avatar-camera { border-color: #1c1318; }
+:root[data-theme="light"] .profile-edit-content .signup-avatar-camera { border-color: #fffdfa; }
+@media (max-width: 720px) { .modal-panel .auth-modal-content { overscroll-behavior: contain; scroll-padding-bottom: 24px; } }
+/* Dark theme: account/profile sheet fields stay dark with readable text. */
+:root:not([data-theme="light"]) .auth-email-form input, :root:not([data-theme="light"]) .guest-modal-fields input { color: #fff4f6; background: rgba(255, 255, 255, .05); border-color: rgba(208, 174, 186, .3); }
+:root:not([data-theme="light"]) .auth-email-form input::placeholder, :root:not([data-theme="light"]) .auth-signup-fields input::placeholder { color: #a8949c; opacity: .7; }
+:root:not([data-theme="light"]) .profile-edit-content input[readonly] { background: rgba(255, 255, 255, .03); color: #cdbac2; }
+:root:not([data-theme="light"]) .auth-email-form label > span, :root:not([data-theme="light"]) .guest-modal-fields label span { color: #f4e9ed; }
