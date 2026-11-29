@@ -1044,7 +1044,8 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
       </div>
       {helpOpen && <HelpSupportModal onClose={() => setHelpOpen(false)} />}
       <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
-        <div className={`mpn-pill ${(user?.canCreateMeetings || user?.isAdmin) ? "mpn-has-create" : "mpn-two"}`}>
+        <div className={`mpn-pill ${(user?.canCreateMeetings || user?.isAdmin) ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""}`}>
+          <span className={`mpn-thumb ${active === "home" || active === "recordings" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
           <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
           {(user?.canCreateMeetings || user?.isAdmin) && <button type="button" className="mpn-create" aria-label="Create prayer or meeting" onClick={() => openSchedule(false)}><Plus size={26} strokeWidth={2.4}/></button>}
           <Link to="/recordings" onClick={(event) => goTab(event, "/recordings", "recordings")} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
