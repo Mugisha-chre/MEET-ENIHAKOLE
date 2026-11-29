@@ -602,8 +602,8 @@ export default function App() {
     <AppContext.Provider value={contextValue}>
       <RouteScrollReset />
       <Routes>
-        <Route path="/" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><Dashboard /></AppShell>} />
-        <Route path="/meetings" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><MeetingsPage /></AppShell>} />
+        <Route path="/" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><MeetingsPage /></AppShell>} />
+        <Route path="/meetings" element={<Navigate to="/" replace />} />
         <Route path="/recordings" element={RECORDING_UI_ENABLED ? <AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><RecordingsPage /></AppShell> : <Navigate to="/" replace />} />
         <Route path="/admin" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>{user?.isAdmin ? <AdminCenterPage /> : <Navigate to="/" replace />}</AppShell>} />
         <Route path="/share/:slug" element={<ShareRedirect />} />
@@ -789,7 +789,7 @@ function InstallPwaButton({ inline = false }: { inline?: boolean }) {
   const [installed, setInstalled] = useState(isStandalone);
   const [iosTip, setIosTip] = useState(false);
   const { pathname } = useLocation();
-  const hasBottomNav = pathname === "/" || pathname === "/meetings" || pathname === "/recordings" || pathname === "/admin";
+  const hasBottomNav = pathname === "/" || pathname === "/recordings" || pathname === "/admin";
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
   useEffect(() => {
@@ -854,7 +854,7 @@ function RouteScrollReset() {
 
 const HELP_GUIDES: { id: string; icon: ReactNode; title: string; summary: string; steps: string[] }[] = [
   { id: "join", icon: <HeartHandshake size={18}/>, title: "Joining a prayer room", summary: "Enter a live or upcoming online prayer.", steps: [
-    "Open Prayers from the sidebar (or the bottom bar on your phone) and find the prayer you want.",
+    "Open Home from the sidebar (or the bottom bar on your phone) and find the prayer you want.",
     "Tap the card to open its details, then choose Join prayer. If the prayer has not started yet the room opens automatically at its scheduled time.",
     "Login with Google, or continue as a guest with your first and last name. Guest access only works for that one prayer.",
     "Choose whether your camera and microphone should be on, then tap Join. You can change both once you are inside the room.",
@@ -924,7 +924,7 @@ function HelpSupportModal({ onClose }: { onClose: () => void }) {
         </header>
         <div className="help-body">
           <div className="help-quick">
-            <Link to="/meetings" className="help-quick-card" onClick={onClose}><HeartHandshake size={18}/><span><b>Browse prayers</b><small>Join a live or upcoming prayer</small></span></Link>
+            <Link to="/" className="help-quick-card" onClick={onClose}><HeartHandshake size={18}/><span><b>Browse prayers</b><small>Join a live or upcoming prayer</small></span></Link>
             {RECORDING_UI_ENABLED && <Link to="/recordings" className="help-quick-card" onClick={onClose}><Headphones size={18}/><span><b>Recorded prayers</b><small>Listen back to finished prayers</small></span></Link>}
           </div>
           <p className="help-section-title">Step-by-step guides</p>
@@ -943,7 +943,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   const [helpOpen, setHelpOpen] = useState(false);
   const { user, openAuth, openSchedule, signOut } = useAppContext();
   const location = useLocation();
-  const routeActive = location.pathname === "/meetings" ? "meetings" : location.pathname === "/recordings" ? "recordings" : location.pathname === "/admin" ? "admin" : "home";
+  const routeActive = location.pathname === "/recordings" ? "recordings" : location.pathname === "/admin" ? "admin" : "home";
   // The tapped link turns active on the spot (no gray in-between), then the route catches up.
   const [pendingActive, setPendingActive] = useState<string | null>(null);
   useEffect(() => { setPendingActive(null); }, [location.pathname]);
@@ -1003,7 +1003,6 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
         <div className="sidebar-label">WORKSPACE</div>
         <nav className="side-navigation" aria-label="Main navigation" onClick={(event) => { const link = (event.target as HTMLElement).closest(".side-link") as HTMLElement | null; if (link) { link.blur(); const target = link.getAttribute("data-nav"); if (target) setPendingActive(target); } }}>
           <Link data-nav="home" to="/" className={`side-link ${active === "home" ? "side-link-active" : ""}`}><Home size={18} /><span>Home</span></Link>
-          <Link data-nav="meetings" to="/meetings" className={`side-link ${active === "meetings" ? "side-link-active" : ""}`}><HeartHandshake size={18} /><span>Prayers</span></Link>
           {RECORDING_UI_ENABLED && <Link data-nav="recordings" to="/recordings" className={`side-link ${active === "recordings" ? "side-link-active" : ""}`}><AudioLines size={18} /><span>Recorded prayers</span></Link>}
           {user?.isAdmin && <Link data-nav="admin" to="/admin" className={`side-link ${active === "admin" ? "side-link-active" : ""}`}><ShieldCheck size={18} /><span>Admin center</span></Link>}
         </nav>
@@ -1019,7 +1018,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
       <div className="main-shell">
         <header className="topbar">
           <button className="icon-button mobile-menu-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(!mobileNavOpen)}><Menu size={20} /></button>
-          <div className="breadcrumb"><span>MEET ENIHAKOLE</span><span className="breadcrumb-slash">/</span><strong>{active === "meetings" ? "Prayers" : active === "recordings" ? "Recordings" : active === "admin" ? "System admin" : "Workspace"}</strong></div>
+          <div className="breadcrumb"><span>MEET ENIHAKOLE</span><span className="breadcrumb-slash">/</span><strong>{active === "recordings" ? "Recordings" : active === "admin" ? "System admin" : "Home"}</strong></div>
           <div className="topbar-actions">
             <ThemeToggle />
             {user ? (
@@ -1034,65 +1033,14 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
         <footer className="page-footer"><span>© {new Date().getFullYear()} MEET ENIHAKOLE</span><span>Made for connection, prayer, and community</span></footer>
       </div>
       {helpOpen && <HelpSupportModal onClose={() => setHelpOpen(false)} />}
-      <nav className={`mobile-bottom-nav mbn-${active} mbn-has-fab`} aria-label="Mobile navigation">
-        <span className="mbn-bar" aria-hidden="true"/>
-        <Link to="/" className={active === "home" ? "mobile-nav-active" : ""} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
-        {(user?.canCreateMeetings || user?.isAdmin)
-          ? <button type="button" className="mbn-fab" aria-label="Create meeting" onClick={() => openSchedule(false)}><Plus size={26} strokeWidth={2.4}/></button>
-          : <Link to="/meetings" onClick={(event) => event.currentTarget.blur()} className={`mbn-fab mbn-fab-link ${active === "meetings" ? "mbn-fab-active" : ""}`} aria-label="Prayers" aria-current={active === "meetings" ? "page" : undefined}><HeartHandshake size={26} strokeWidth={2.4}/><span className="mbn-fab-label">Prayers</span></Link>}
-        {(user?.canCreateMeetings || user?.isAdmin)
-          ? <Link to="/meetings" className={active === "meetings" ? "mobile-nav-active" : ""} aria-current={active === "meetings" ? "page" : undefined}><HeartHandshake size={20}/><span>Prayers</span></Link>
-          : <Link to="/recordings" className={active === "recordings" ? "mobile-nav-active" : ""} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>}
+      <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
+        <div className={`mpn-pill ${(user?.canCreateMeetings || user?.isAdmin) ? "mpn-has-create" : "mpn-two"}`} style={{ "--mpn-i": active === "recordings" ? 1 : 0 } as CSSProperties}>
+          <span className={`mpn-thumb ${active === "home" || active === "recordings" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
+          <Link to="/" onClick={(event) => { event.currentTarget.blur(); setPendingActive("home"); }} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
+          {(user?.canCreateMeetings || user?.isAdmin) && <button type="button" className="mpn-create" aria-label="Create prayer or meeting" onClick={() => openSchedule(false)}><Plus size={26} strokeWidth={2.4}/></button>}
+          <Link to="/recordings" onClick={(event) => { event.currentTarget.blur(); setPendingActive("recordings"); }} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
+        </div>
       </nav>
-    </div>
-  );
-}
-
-function Dashboard() {
-  const { user, meetings, publicMeetings, loadingMeetings } = useAppContext();
-  const navigate = useNavigate();
-  const upcoming = [...meetings, ...publicMeetings]
-    .filter((meeting) => meeting.meetingType === "prayer")
-    .filter((meeting, index, array) => array.findIndex((other) => other.slug === meeting.slug) === index)
-    .filter((meeting) => meeting.status === "scheduled" || meeting.status === "live")
-    // Live prayers always come first, then the soonest scheduled ones.
-    .sort((a, b) => (a.status === "live" ? 0 : 1) - (b.status === "live" ? 0 : 1) || new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
-  const liveCount = upcoming.filter((meeting) => meeting.status === "live").length;
-  const upcomingCount = upcoming.length - liveCount;
-
-  return (
-    <div className="dashboard-page page-enter">
-      <section className="welcome-row">
-        <div className="welcome-copy">
-          {(() => { const text = user ? `Welcome back, ${user.displayName.split(" ")[0]}.` : "Gather in faith. Wherever you are."; return <h1 title={text} style={{ "--welcome-chars": Array.from(text).length } as CSSProperties}>{text}</h1>; })()}
-        </div>
-        <div className="welcome-decoration" aria-hidden="true"><span className="decor-ring decor-ring-one"/><span className="decor-ring decor-ring-two"/><span className="decor-center"><BrandLogo/></span><span className="decor-star decor-star-one">✦</span><span className="decor-star decor-star-two">✧</span></div>
-      </section>
-
-      <section className="hero-panel">
-        <div className="hero-shimmer" aria-hidden="true" />
-        <div className="hero-copy">
-          <h2>Join room for<br /><em>what matters.</em></h2>
-          <p className="hero-reserved-space" aria-hidden="true"/>
-          <div className="hero-actions">
-            <Link className="button button-cream" to="/meetings"><HeartHandshake size={17}/> Go to Prayers <ArrowRight size={16}/></Link>
-            <Link className="hero-secondary" to="/recordings"><AudioLines size={17}/> Recorded Prayers</Link>
-          </div>
-        </div>
-        <div className="hero-art" aria-hidden="true">
-          <div className="art-window"><div className="art-window-top"><span/><span/><span/><i>ENIHAKOLE · PRAYER ROOM</i></div><div className="art-video-grid">{[["GM", "Grace M.", "one", true], ["DK", "David K.", "two", false], ["AU", "Aline U.", "three", false], ["EN", "Eric N.", "four", false]].map(([initials, name, tone, host]) => <span key={String(tone)} className={`art-person art-person-${tone}`}>{host && <em className="art-person-host">HOST</em>}<span className="art-avatar"><b>{initials}</b></span><span className="art-person-name"><b>{name}</b></span>{tone === "three" && <span className="art-person-mic"><MicOff size={9}/></span>}</span>)}</div><div className="art-controls"><span><RdMicIcon/></span><span><RdCameraIcon/></span><span className="art-end"><RdHangupIcon/></span></div></div>
-          <div className="art-note"><span className="art-note-icon"><HeartHandshake size={17}/></span><span><b>All together</b><small>One room. Many voices.</small></span><CheckCircle2 size={17} className="art-note-check"/></div>
-        </div>
-      </section>
-
-      <section className="section-block">
-        <div className="section-heading"><div className="section-heading-title"><h2>At a glance</h2></div><button className="text-action" onClick={() => navigate("/meetings")}>View prayers <ArrowRight size={15}/></button></div>
-        <div className="stats-grid">
-          <div className="stat-card"><span className="stat-icon stat-burgundy"><CalendarDays size={19}/></span><div><span className="stat-label">Upcoming Prayers</span><strong>{loadingMeetings ? "—" : String(upcomingCount).padStart(2, "0")}</strong></div><button type="button" className="stat-continue" onClick={() => navigate("/meetings")} aria-label="Continue to Upcoming Prayers">Continue<ArrowRight size={14}/></button><span className="stat-sheen"/></div>
-          <div className="stat-card"><span className="stat-icon stat-gold"><Video size={19}/></span><div><span className={`stat-label ${liveCount > 0 ? "stat-label-live" : ""}`}>Live right now</span><strong>{loadingMeetings ? "—" : String(liveCount).padStart(2, "0")}</strong>{liveCount > 0 && <small className="stat-live-label"><i aria-hidden="true"/>Join live prayer</small>}</div><button type="button" className="stat-continue" onClick={() => navigate("/meetings")} aria-label="Continue to live prayers">Continue<ArrowRight size={14}/></button><span className="stat-sheen"/></div>
-          <div className="stat-card"><span className="stat-icon stat-rose"><Users size={19}/></span><div><span className="stat-label">Your community</span><strong>ENIHAKOLE</strong></div><span className="stat-sheen"/></div>
-        </div>
-      </section>
     </div>
   );
 }
@@ -1504,7 +1452,7 @@ function MeetingPage() {
             {!user && !ended && <div className="join-google"><GoogleContinueButton oneTap onCredential={(credential) => void googleCredential(credential)}/><div className="guest-access-form"><div className="guest-access-divider"><span>OR</span></div>{guestModalOpen && createPortal(<GuestNameModal initialName={getGuestProfile(slug)?.displayName || guestName} onClose={() => setGuestModalOpen(false)} onSave={saveGuest}/>, document.body)}{identityChoiceOpen && !user && createPortal(<JoinIdentityModal onClose={() => setIdentityChoiceOpen(false)} onGoogleCredential={async (credential) => { await googleCredential(credential); }} onGuest={() => { setIdentityChoiceOpen(false); setGuestModalOpen(true); }}/>, document.body)}{getGuestProfile(slug) ? <div className="join-identity guest-identity"><ProfilePhoto name={getGuestProfile(slug)?.displayName || guestName} className="join-identity-photo"/><span><b>{getGuestProfile(slug)?.displayName}</b><small>Temporary guest · this meeting only</small></span><button type="button" className="guest-change-name" onClick={() => setGuestModalOpen(true)}>Change</button></div> : <button type="button" className="guest-continue-button" onClick={() => setGuestModalOpen(true)}><UserRound size={18}/><span>Continue as Guest</span></button>}</div></div>}
             {!ended && <div className="join-preferences"><MediaToggle on={cameraOn} onChange={setCameraOn} onIcon={<Video size={16}/>} offIcon={<VideoOff size={16}/>} onLabel="Camera is on" offLabel="Camera is off" onHint="Join with video" offHint="Join without video"/><MediaToggle on={micOn} onChange={setMicOn} onIcon={<Mic size={16}/>} offIcon={<MicOff size={16}/>} onLabel="Microphone is on" offLabel="Microphone is off" onHint="Join with audio" offHint="Join muted"/></div>}
             {error && <div className="inline-error" role="alert">{error}{error.includes("Login") && <button type="button" className="error-link" onClick={openAuth}>Login</button>}</div>}
-            {ended ? <div className="meeting-ended-actions"><Link to="/meetings" className="button button-soft button-full"><ArrowLeft size={16}/> {meeting.meetingType === "prayer" ? "Back to prayers" : "Back to meetings"}</Link>{(meeting.isOwner || meeting.isParticipant) && <button type="button" className="button button-primary button-full" onClick={() => setPastNotesOpen(true)}><FileText size={16}/> View meeting notes</button>}{pastRecording && <section className="meeting-ended-audio"><div><AudioLines size={20}/><span><b>Audio recording</b><small>{pastRecording.recording.meetingTitle}</small></span></div><AudioRecordingPlayer src={pastRecording.playbackUrl} title={pastRecording.recording.meetingTitle}/><small>Available until {formatDate(pastRecording.expiresAt)}</small></section>}{pastRecordingError && !pastRecordingLoading && !pastRecording && <p className="meeting-audio-unavailable">{pastRecordingError}</p>}</div> : <><button className={`button button-primary button-full join-submit ${notYetOpen ? "join-submit-locked" : ""}`} type="submit" disabled={joining || notYetOpen}>{joining ? <LoaderCircle size={17} className="spin"/> : notYetOpen ? <Clock3 size={17}/> : meeting.isOwner ? <Video size={17}/> : <DoorOpen size={17}/>} {joining ? "Joining…" : notYetOpen ? "Not Yet Open" : meeting.status === "scheduled" ? `Open ${kind}` : `Join ${kind}`}<ArrowRight size={16}/></button>{notYetOpen && <div className="meeting-not-yet-open" role="status"><Clock3 size={16}/><span><b>Opens {formatDate(meeting.startsAt, { weekday: "short" }, meeting.timezone)}</b><small>{formatTime(meeting.startsAt, meeting.timezone)} · {meeting.timezone || "Scheduled time"}</small></span></div>}</>}
+            {ended ? <div className="meeting-ended-actions"><Link to="/" className="button button-soft button-full"><ArrowLeft size={16}/> {meeting.meetingType === "prayer" ? "Back to prayers" : "Back to meetings"}</Link>{(meeting.isOwner || meeting.isParticipant) && <button type="button" className="button button-primary button-full" onClick={() => setPastNotesOpen(true)}><FileText size={16}/> View meeting notes</button>}{pastRecording && <section className="meeting-ended-audio"><div><AudioLines size={20}/><span><b>Audio recording</b><small>{pastRecording.recording.meetingTitle}</small></span></div><AudioRecordingPlayer src={pastRecording.playbackUrl} title={pastRecording.recording.meetingTitle}/><small>Available until {formatDate(pastRecording.expiresAt)}</small></section>}{pastRecordingError && !pastRecordingLoading && !pastRecording && <p className="meeting-audio-unavailable">{pastRecordingError}</p>}</div> : <><button className={`button button-primary button-full join-submit ${notYetOpen ? "join-submit-locked" : ""}`} type="submit" disabled={joining || notYetOpen}>{joining ? <LoaderCircle size={17} className="spin"/> : notYetOpen ? <Clock3 size={17}/> : meeting.isOwner ? <Video size={17}/> : <DoorOpen size={17}/>} {joining ? "Joining…" : notYetOpen ? "Not Yet Open" : meeting.status === "scheduled" ? `Open ${kind}` : `Join ${kind}`}<ArrowRight size={16}/></button>{notYetOpen && <div className="meeting-not-yet-open" role="status"><Clock3 size={16}/><span><b>Opens {formatDate(meeting.startsAt, { weekday: "short" }, meeting.timezone)}</b><small>{formatTime(meeting.startsAt, meeting.timezone)} · {meeting.timezone || "Scheduled time"}</small></span></div>}</>}
             <p className="join-footnote"><ShieldCheck size={13}/> Your camera and microphone are only requested when you enter the room.</p>
           </form>
         </section>
@@ -1829,7 +1777,7 @@ function MeetingRoomPage({ slug, isActive }: { slug: string; isActive: boolean }
 
 function BackgroundMeetingDock({ title, disconnected, onReturn, onLeave }: { title: string; disconnected: boolean; onReturn: () => void; onLeave: () => void }) {
   const { pathname } = useLocation();
-  const aboveNav = pathname === "/" || pathname === "/meetings" || pathname === "/recordings" || pathname === "/admin";
+  const aboveNav = pathname === "/" || pathname === "/recordings" || pathname === "/admin";
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const participants = useParticipants();
   const [micBusy, setMicBusy] = useState(false);
