@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Fragment, createContext, memo, startTransition, useCallback, useId, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type FormEvent, type ReactNode, type TouchEvent as ReactTouchEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, createContext, memo, startTransition, useCallback, useId, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type FormEvent, type ReactNode, type TouchEvent as ReactTouchEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { LiveKitRoom, ParticipantTile, RoomAudioRenderer, isTrackReference, useChat, useIsMuted, useLocalParticipant, useParticipants, useRoomContext, useTracks, VideoTrack, type TrackReference } from "@livekit/components-react";
 import { ConnectionQuality, ConnectionState, DisconnectReason, MediaDeviceFailure, ParticipantEvent, Room, RoomEvent, Track, VideoPresets, VideoQuality, type Participant, type RemoteParticipant, type RoomOptions, type VideoCaptureOptions } from "livekit-client";
@@ -948,6 +948,16 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   const [pendingActive, setPendingActive] = useState<string | null>(null);
   useEffect(() => { setPendingActive(null); }, [location.pathname]);
   const active = pendingActive ?? routeActive;
+  const navigate = useNavigate();
+  // Bottom bar: highlight moves instantly, and the (heavier) page swap runs as a low-priority transition so the slide never stutters.
+  const goTab = (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => {
+    event.currentTarget.blur();
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    if (location.pathname === to) { setPendingActive(null); return; }
+    setPendingActive(key);
+    startTransition(() => navigate(to));
+  };
   useEffect(() => {
     let start: { x: number; y: number } | null = null;
     const blocked = (target: EventTarget | null) => {
@@ -1036,9 +1046,9 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
       <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
         <div className={`mpn-pill ${(user?.canCreateMeetings || user?.isAdmin) ? "mpn-has-create" : "mpn-two"}`} style={{ "--mpn-i": active === "recordings" ? 1 : 0 } as CSSProperties}>
           <span className={`mpn-thumb ${active === "home" || active === "recordings" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
-          <Link to="/" onClick={(event) => { event.currentTarget.blur(); setPendingActive("home"); }} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
+          <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
           {(user?.canCreateMeetings || user?.isAdmin) && <button type="button" className="mpn-create" aria-label="Create prayer or meeting" onClick={() => openSchedule(false)}><Plus size={26} strokeWidth={2.4}/></button>}
-          <Link to="/recordings" onClick={(event) => { event.currentTarget.blur(); setPendingActive("recordings"); }} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
+          <Link to="/recordings" onClick={(event) => goTab(event, "/recordings", "recordings")} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
         </div>
       </nav>
     </div>

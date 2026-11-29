@@ -882,7 +882,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .app-shell { height: 100dvh; }
   .main-shell { height: 100dvh; }
-  .main-content { flex: 1; padding-bottom: 30px; margin-bottom: calc(66px + env(safe-area-inset-bottom)); scrollbar-gutter: auto; }
+  .main-content { flex: 1; padding-bottom: 30px; margin-bottom: calc(72px + env(safe-area-inset-bottom)); scrollbar-gutter: auto; }
   .page-footer { display: none; }
   .mobile-bottom-nav { --mbn-h: 66px; position: fixed; z-index: 22; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); align-items: stretch; height: calc(var(--mbn-h) + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom); background: transparent; border: 0; filter: drop-shadow(0 -6px 14px rgba(20,8,13,.22)); -webkit-tap-highlight-color: transparent; }
   .mbn-bar { position: absolute; inset: 0; z-index: 0; background: linear-gradient(180deg, #2a1a21, #1c1116); --mbn-x: 16.667%; --mbn-r: 34px; border-radius: 22px 22px 0 0; -webkit-mask-image: radial-gradient(circle at var(--mbn-x) 6px, transparent calc(var(--mbn-r) - 1px), #000 var(--mbn-r)), radial-gradient(circle at 50% 6px, transparent 33px, #000 34px); -webkit-mask-composite: source-in; mask-image: radial-gradient(circle at var(--mbn-x) 6px, transparent calc(var(--mbn-r) - 1px), #000 var(--mbn-r)), radial-gradient(circle at 50% 6px, transparent 33px, #000 34px); mask-composite: intersect; transition: --mbn-x .55s cubic-bezier(.65,0,.25,1); }
@@ -994,7 +994,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .pwa-install-tip { position: relative; max-width: 240px; padding: 11px 32px 11px 13px; border: 1px solid var(--line-strong, rgba(248,234,235,.17)); border-radius: 12px; font-size: 12px; line-height: 1.5; color: var(--text, #f8f1ef); background: var(--bg-panel, #21171b); box-shadow: 0 12px 30px rgba(0,0,0,.3); }
 .pwa-install-tip button { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; padding: 2px; border: 0; color: inherit; background: transparent; cursor: pointer; opacity: .7; }
 @media (max-width: 720px) {
-  .pwa-install { right: 14px; bottom: calc(66px + env(safe-area-inset-bottom) + 16px); }
+  .pwa-install { right: 14px; bottom: calc(72px + env(safe-area-inset-bottom) + 16px); }
   .pwa-install-button { width: 46px; padding: 0; justify-content: center; }
   .pwa-install-button span { display: none; }
 }
@@ -1168,7 +1168,7 @@ html.is-scrolling .meeting-card:hover { transform: translateZ(0); box-shadow: no
 
 /* 2) Bottom nav: no block behind it. Content scrolls under the rounded bar and nothing rectangular is painted. */
 @media (max-width: 720px) {
-  .main-content { margin-bottom: 0; padding-bottom: calc(30px + 66px + env(safe-area-inset-bottom)); }
+  .main-content { margin-bottom: 0; padding-bottom: calc(30px + 72px + env(safe-area-inset-bottom)); }
   .mobile-bottom-nav { background: transparent !important; box-shadow: none !important; }
 }
 @media (pointer: coarse) { .mobile-bottom-nav { box-shadow: none !important; } }
@@ -1478,7 +1478,7 @@ html.is-scrolling .meeting-card:hover { transform: translateZ(0); box-shadow: no
 @media (max-width: 720px) { .main-content { scrollbar-gutter: auto; } }
 
 /* 3) Install button sits above the footer text instead of covering it; on phones it tucks under the open sidebar. */
-.pwa-install { bottom: 76px; transition: opacity .2s ease, visibility 0s; }
+.pwa-install { bottom: 84px; transition: opacity .2s ease, visibility 0s; }
 @media (min-width: 721px) and (max-width: 980px) { .pwa-install { bottom: 88px; } }
 @media (max-width: 720px) {
   html.mobile-nav-open .pwa-install { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .2s ease, visibility 0s linear .2s; }
@@ -3664,7 +3664,7 @@ html[data-theme="light"] .room-control-dock .room-control-button.control-selecte
 /* ===== Round 24: active-call banner above the bottom nav, Leave button ===== */
 @media (max-width: 720px) {
   /* Sits above the bottom navigation and its raised centre button, with a short gap, so neither is covered. */
-  .background-meeting-dock.background-meeting-dock-above-nav { bottom: calc(66px + 22px + 10px + env(safe-area-inset-bottom)); }
+  .background-meeting-dock.background-meeting-dock-above-nav { bottom: calc(72px + 22px + 10px + env(safe-area-inset-bottom)); }
 }
 .background-meeting-dock .background-meeting-leave { border-color: #8f2141; color: #8f2141; background: transparent; font-weight: 800; }
 .background-meeting-dock .background-meeting-leave:hover { background: rgba(143,33,65,.08); }
@@ -4550,48 +4550,50 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
   .join-cover-thumb .thumb-corner .meeting-status.thumb-status { right: 9px; bottom: 9px; }
 }
 
-/* ───────── Mobile pill navigation (Home · Recorded, with optional create button) ───────── */
+/* ───────── Mobile bottom navigation: docked bar (Home · Recorded, optional create button) ───────── */
 .mobile-pill-nav { display: none; }
 @media (max-width: 720px) {
   .mobile-pill-nav {
-    --mpn-surface: #1c1116; --mpn-line: #8f2141; --mpn-muted: #a28d96; --mpn-accent: #8f2141; --mpn-accent-2: #a92b4e;
-    position: fixed; z-index: 22; left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); bottom: 0;
-    display: flex; align-items: flex-end; justify-content: center; box-sizing: border-box;
-    height: calc(66px + env(safe-area-inset-bottom, 0px)); padding: 0 14px calc(8px + env(safe-area-inset-bottom, 0px));
-    pointer-events: none; -webkit-tap-highlight-color: transparent;
+    --mpn-surface: rgba(28, 17, 22, .94); --mpn-line: rgba(248, 234, 235, .10); --mpn-muted: #b2a0a8; --mpn-accent: #8f2141; --mpn-accent-2: #a92b4e; --mpn-ring: #1c1116;
+    display: block; position: fixed; z-index: 22; left: 0; right: 0; bottom: 0; box-sizing: border-box;
+    height: calc(72px + env(safe-area-inset-bottom, 0px)); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    background: var(--mpn-surface); border-top: 1px solid var(--mpn-line); box-shadow: 0 -10px 28px rgba(20, 8, 13, .16);
+    -webkit-backdrop-filter: saturate(1.4) blur(14px); backdrop-filter: saturate(1.4) blur(14px);
+    -webkit-tap-highlight-color: transparent; contain: layout style; transform: translateZ(0);
   }
-  :root[data-theme="light"] .mobile-pill-nav { --mpn-surface: #ffffff; --mpn-line: #8f2141; --mpn-muted: #4a3a41; }
+  :root[data-theme="light"] .mobile-pill-nav { --mpn-surface: rgba(255, 253, 250, .96); --mpn-line: rgba(143, 33, 65, .14); --mpn-muted: #5a4850; --mpn-ring: #fffdfa; box-shadow: 0 -10px 28px rgba(91, 42, 57, .10); }
   .mpn-pill {
-    --mpn-mid: 0px; --mpn-i: 0;
-    position: relative; box-sizing: border-box; width: 100%; max-width: 460px; height: 54px; padding: 4px;
-    display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; pointer-events: auto;
-    background: var(--mpn-surface); border: 1.5px solid var(--mpn-line); border-radius: 999px;
-    box-shadow: 0 8px 22px rgba(20, 8, 13, .28);
+    --mpn-mid: 0px; --mpn-i: 0; --mpn-cell: calc((100% - 20px - var(--mpn-mid)) / 2);
+    position: relative; box-sizing: border-box; width: 100%; max-width: 560px; height: 72px; margin: 0 auto; padding: 0 10px;
+    display: grid; grid-template-columns: 1fr 1fr; align-items: stretch;
   }
-  .mpn-pill.mpn-has-create { --mpn-mid: 72px; grid-template-columns: 1fr 72px 1fr; }
+  .mpn-pill.mpn-has-create { --mpn-mid: 84px; grid-template-columns: 1fr 84px 1fr; }
+  /* The thumb is exactly one cell wide and moves with transform only (GPU, no layout), so it never janks. */
   .mpn-thumb {
-    position: absolute; z-index: 0; top: 4px; bottom: 4px; border-radius: 999px;
-    width: calc((100% - 8px - var(--mpn-mid)) / 2);
-    left: calc(4px + var(--mpn-i) * ((100% - 8px - var(--mpn-mid)) / 2 + var(--mpn-mid)));
-    background: linear-gradient(145deg, var(--mpn-accent-2), var(--mpn-accent)); box-shadow: 0 4px 12px rgba(143, 33, 65, .38);
-    transition: left .42s cubic-bezier(.3, 1.3, .5, 1), opacity .2s ease;
+    position: absolute; z-index: 0; top: 0; bottom: 0; left: 10px; width: var(--mpn-cell); pointer-events: none;
+    transform: translate3d(calc(var(--mpn-i) * (100% + var(--mpn-mid))), 0, 0); will-change: transform;
+    transition: transform .26s cubic-bezier(.22, .9, .3, 1), opacity .15s ease;
+  }
+  .mpn-thumb::before {
+    content: ""; position: absolute; inset: 12px 8px; border-radius: 18px;
+    background: linear-gradient(145deg, var(--mpn-accent-2), var(--mpn-accent)); box-shadow: 0 6px 14px rgba(143, 33, 65, .32);
   }
   .mpn-thumb.mpn-thumb-hidden { opacity: 0; }
   .mpn-item {
-    position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0;
-    border-radius: 999px; color: var(--mpn-muted); font-size: 14.5px; font-weight: 700; letter-spacing: .01em; line-height: 1; white-space: nowrap;
-    text-decoration: none; transition: color .3s ease; -webkit-tap-highlight-color: transparent;
+    position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; margin: 12px 8px;
+    border-radius: 18px; color: var(--mpn-muted); font-size: 14.5px; font-weight: 700; letter-spacing: .01em; line-height: 1; white-space: nowrap;
+    text-decoration: none; touch-action: manipulation; transition: color .16s ease, transform .12s ease; -webkit-tap-highlight-color: transparent;
   }
   .mpn-item svg { flex: none; }
   .mpn-item:active { transform: scale(.96); }
   .mpn-item.mpn-item-active { color: #fff; }
   .mpn-item:focus-visible, .mpn-create:focus-visible { outline: 2px solid var(--gold, #c9a05a); outline-offset: 2px; }
   .mpn-create {
-    position: relative; z-index: 2; align-self: start; justify-self: center; display: grid; place-items: center; width: 56px; height: 56px; margin-top: -24px; padding: 0; border: 0; border-radius: 50%;
-    color: #fff; cursor: pointer; background: linear-gradient(145deg, var(--mpn-accent-2), #7a1a37);
-    box-shadow: 0 0 0 5px var(--mpn-surface), 0 8px 18px rgba(143, 33, 65, .5); transition: transform .16s ease, box-shadow .16s ease; -webkit-tap-highlight-color: transparent;
+    position: relative; z-index: 2; align-self: start; justify-self: center; display: grid; place-items: center; width: 58px; height: 58px; margin-top: -22px; padding: 0; border: 0; border-radius: 50%;
+    color: #fff; cursor: pointer; touch-action: manipulation; background: linear-gradient(145deg, var(--mpn-accent-2), #7a1a37);
+    box-shadow: 0 0 0 6px var(--mpn-ring), 0 -1px 0 6px var(--mpn-line), 0 10px 20px rgba(143, 33, 65, .45); transition: transform .12s ease; -webkit-tap-highlight-color: transparent;
   }
   .mpn-create:active { transform: scale(.92); }
-  .mpn-pill.mpn-has-create .mpn-item { font-size: 13.5px; gap: 6px; }
+  .mpn-pill.mpn-has-create .mpn-item { gap: 7px; font-size: 13.5px; }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) { .mpn-thumb, .mpn-item, .mpn-create { transition: none; } }
