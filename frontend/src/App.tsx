@@ -618,6 +618,7 @@ export default function App() {
       {activeRoomSlug && <MeetingRoomPage key={activeRoomSlug} slug={activeRoomSlug} isActive={activeRoomVisible}/>}
       {logoutAsk && <ConfirmPrompt icon={<LogOut size={26}/>} title="Log out of your account?" message="You will need to log in again to host prayers or see your recordings. Guests can still join with a name." confirmLabel="Yes, log out" cancelLabel="No, stay logged in" onCancel={() => setLogoutAsk(false)} onConfirm={() => { setLogoutAsk(false); performLogout(); }}/>}
       {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onAuthenticated={completeAuth} currentName={user?.displayName} />}
+      <LoginReminder loggedIn={Boolean(user)} blocked={authOpen || logoutAsk || scheduleOpen || Boolean(activeRoomSlug) || /^\/(room|meeting)\//.test(location.pathname)} onLogin={openAuth} />
       {profileEditOpen && user && <ProfileEditModal user={user} onClose={() => setProfileEditOpen(false)} onUpdated={(nextUser) => { setUser(nextUser); writeCache("user", nextUser); setProfileEditOpen(false); window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your profile has been updated." } })); }} />}
       {scheduleOpen && user && (user.canCreateMeetings || user.isAdmin) && <ScheduleModal onClose={() => setScheduleOpen(false)} onCreated={(meeting) => {
         if (meeting.meetingType === "prayer") {
@@ -1042,7 +1043,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
               <div className="profile-menu">
                 <ProfileMenu user={user} onSignOut={signOut} onChangeAccount={openAuth} />
               </div>
-            ) : <button className="button button-soft button-small" onClick={openAuth}><LogIn size={16} /> Login</button>}
+            ) : <button className="button button-soft button-small header-login-btn" onClick={openAuth}><LogIn size={16} /> Login</button>}
             {(user?.canCreateMeetings || user?.isAdmin) && <button className="button button-primary button-small topbar-create" onClick={() => openSchedule(false)}><Plus size={17} /> Create</button>}
           </div>
         </header>
@@ -6128,4 +6129,76 @@ function ToastHost() {
   if ((!toast || !portalTarget) && !tipNode) return null;
   if (!toast || !portalTarget) return tipNode;
   return <>{tipNode}{createPortal(<div className="toast-message" role="status"><span className="toast-check"><Check size={15}/></span><span>{toast.message}</span>{toast.action && toast.shareUrl && <button onClick={() => void navigator.clipboard.writeText(toast.shareUrl!)}>{toast.action}</button>}<button className="toast-close" onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button></div>, portalTarget)}</>;
+}
+
+
+/** Friendly "please log in" guide card for visitors who are not signed in. Shows 10 seconds after the app opens (and 10 seconds after a logout),
+ *  then comes back at random intervals until the person logs in. Close = remind me again later; "Don't show again" = quiet for this visit. */
+const LOGIN_REMINDER_TIPS = [
+  { title: "Log in to get started", text: "Sign in with your email or Google to host prayers, join with your name and keep your recordings and notes in one place.", hint: "Tap the blinking Login button" },
+  { title: "Your prayers are waiting", text: "Log in so your upcoming prayers, notes and profile are ready on every device you use.", hint: "Tap the blinking Login button" },
+  { title: "Stay connected with your community", text: "A free account lets you message other participants and be recognised by your name and photo.", hint: "Tap the blinking Login button" },
+  { title: "It only takes a moment", text: "Enter your email, type the 6-digit code we send you, and you are in. You stay signed in until you log out.", hint: "Tap the blinking Login button" },
+];
+function LoginReminder({ loggedIn, blocked, onLogin }: { loggedIn: boolean; blocked: boolean; onLogin: () => void }) {
+  const [visible, setVisible] = useState(false);
+  const [tip, setTip] = useState(() => Math.floor(Math.random() * LOGIN_REMINDER_TIPS.length));
+  const timer = useRef(0);
+  const quiet = useRef(false);
+  const blockedRef = useRef(blocked);
+  blockedRef.current = blocked;
+  const clear = () => { window.clearTimeout(timer.current); timer.current = 0; };
+  const schedule = useCallback((delay: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      if (quiet.current) return;
+      if (blockedRef.current || document.visibilityState !== "visible") { schedule(20_000); return; }
+      setTip((current) => (current + 1 + Math.floor(Math.random() * (LOGIN_REMINDER_TIPS.length - 1))) % LOGIN_REMINDER_TIPS.length);
+      setVisible(true);
+    }, delay);
+  }, []);
+  const randomDelay = () => 120_000 + Math.floor(Math.random() * 180_000); // 2 to 5 minutes
+
+  // Logged out (app launch or after logout): first reminder after 10 seconds. Logged in: nothing at all.
+  useEffect(() => {
+    clear(); setVisible(false);
+    if (loggedIn) { quiet.current = false; return; }
+    quiet.current = false;
+    schedule(10_000);
+    return clear;
+  }, [loggedIn, schedule]);
+
+  // Opening the login box, a prayer room or another dialog hides the card; it returns randomly later.
+  useEffect(() => {
+    if (!blocked || !visible) return;
+    setVisible(false);
+    if (!quiet.current) schedule(randomDelay());
+  }, [blocked, visible, schedule]);
+
+  // Make the real Login buttons blink while the guide is on screen.
+  useEffect(() => {
+    document.body.classList.toggle("login-reminder-on", visible);
+    return () => document.body.classList.remove("login-reminder-on");
+  }, [visible]);
+
+  if (!visible || loggedIn) return null;
+  const item = LOGIN_REMINDER_TIPS[tip];
+  const later = () => { setVisible(false); schedule(randomDelay()); };
+  const never = () => { setVisible(false); quiet.current = true; clear(); };
+  const login = () => { setVisible(false); schedule(randomDelay()); onLogin(); };
+  return (
+    <div className="login-reminder" role="dialog" aria-label="Login reminder">
+      <div className="login-reminder-top">
+        <span className="login-reminder-icon" aria-hidden="true"><HeartHandshake size={20}/></span>
+        <span className="login-reminder-who"><b>MEET ENIHAKOLE</b><small>Login guide</small></span>
+        <span className="login-reminder-step">Tip {tip + 1} of {LOGIN_REMINDER_TIPS.length}</span>
+        <button type="button" className="login-reminder-close" onClick={later} aria-label="Close reminder"><X size={16}/></button>
+      </div>
+      <div className="login-reminder-bars" aria-hidden="true">{LOGIN_REMINDER_TIPS.map((_, index) => <i key={index} className={index <= tip ? "on" : ""}/>)}</div>
+      <h3>{item.title}</h3>
+      <p>{item.text}</p>
+      <button type="button" className="login-reminder-hint" onClick={login}><span className="login-reminder-dot" aria-hidden="true"/><span>{item.hint}</span><LogIn size={15}/></button>
+      <button type="button" className="login-reminder-never" onClick={never}>Don't show again</button>
+    </div>
+  );
 }
