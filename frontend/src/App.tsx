@@ -610,6 +610,7 @@ export default function App() {
         <Route path="/meetings" element={<Navigate to="/" replace />} />
         <Route path="/recordings" element={RECORDING_UI_ENABLED ? <AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><RecordingsPage /></AppShell> : <Navigate to="/" replace />} />
         <Route path="/admin" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>{user?.isAdmin ? <AdminCenterPage /> : <Navigate to="/" replace />}</AppShell>} />
+        <Route path="/auth/verify" element={<AuthVerifyPage />} />
         <Route path="/share/:slug" element={<ShareRedirect />} />
         <Route path="/meeting/:slug" element={<MeetingPage />} />
         <Route path="/room/:slug" element={null} />
@@ -5518,54 +5519,87 @@ function GuestNameModal({ initialName, onClose, onSave }: { initialName: string;
   </Modal>;
 }
 
-/** Six separate digit boxes: typing moves to the next box, Backspace goes back, pasting or autofill fills them all. */
-function OtpInput({ value, onChange, onComplete, disabled, invalid, resetSignal }: { value: string; onChange: (next: string) => void; onComplete: (code: string) => void; disabled?: boolean; invalid?: boolean; resetSignal: number }) {
-  const refs = useRef<Array<HTMLInputElement | null>>([]);
-  const digits = Array.from({ length: 6 }, (_, index) => value[index] || "");
-  const focusBox = (index: number) => { const el = refs.current[Math.max(0, Math.min(5, index))]; if (el) { el.focus({ preventScroll: true }); el.select(); } };
-  const commit = (next: string) => { onChange(next); if (next.length === 6) onComplete(next); };
-  // Focus after the sheet finished sliding in, so the keyboard and the animation never fight each other.
+const linkVerifications = new Map<string, ReturnType<typeof api.verifyEmailLink>>();
+/** Opened from the sign-in link in the email: signs an existing account in straight away, or asks a new person for their name. */
+function AuthVerifyPage() {
+  const { completeAuth } = useAppContext();
+  const navigate = useNavigate();
+  const [state, setState] = useState<"verifying" | "error" | "profile">("verifying");
+  const [error, setError] = useState("");
+  const [email, setEmail] = useState("");
+  const [ticket, setTicket] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [photoData, setPhotoData] = useState("");
+  const photoRef = useRef<HTMLInputElement>(null);
+  const completeRef = useRef(completeAuth);
+  completeRef.current = completeAuth;
   useEffect(() => {
-    const timer = window.setTimeout(() => focusBox(Math.min(value.length, 5)), window.innerWidth <= 720 ? 360 : 60);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetSignal]);
-  const fill = (start: number, raw: string) => {
-    const incoming = raw.replace(/\D/g, "");
-    if (!incoming) return;
-    const next = (value.slice(0, start) + incoming).slice(0, 6);
-    commit(next);
-    window.requestAnimationFrame(() => focusBox(next.length >= 6 ? 5 : next.length));
-  };
-  return <div className={`otp-row${invalid ? " has-error" : ""}`} role="group" aria-label="Six-digit verification code">
-    {digits.map((digit, index) => <input
-      key={index}
-      ref={(el) => { refs.current[index] = el; }}
-      className={`otp-box${digit ? " filled" : ""}`}
-      value={digit}
-      inputMode="numeric"
-      pattern="[0-9]*"
-      autoComplete={index === 0 ? "one-time-code" : "off"}
-      maxLength={6}
-      disabled={disabled}
-      aria-label={`Digit ${index + 1}`}
-      onFocus={(event) => event.currentTarget.select()}
-      onChange={(event) => {
-        const typed = event.target.value.replace(/\D/g, "");
-        if (!typed) { commit(value.slice(0, index) + value.slice(index + 1)); return; }
-        fill(index, typed);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Backspace" && !digit && index > 0) { event.preventDefault(); commit(value.slice(0, index - 1) + value.slice(index)); focusBox(index - 1); }
-        else if (event.key === "ArrowLeft") { event.preventDefault(); focusBox(index - 1); }
-        else if (event.key === "ArrowRight") { event.preventDefault(); focusBox(index + 1); }
-      }}
-      onPaste={(event) => { event.preventDefault(); fill(0, event.clipboardData.getData("text")); }}
-    />)}
-  </div>;
+    const raw = (window.location.hash.replace(/^#/, "") + "&" + window.location.search.replace(/^\?/, ""));
+    const token = new URLSearchParams(raw).get("token") || "";
+    // Remove the one-time token from the address bar and history right away.
+    window.history.replaceState(null, "", "/auth/verify");
+    if (!/^[a-f0-9]{64}$/.test(token)) { setError("This sign-in link is not valid. Request a new one."); setState("error"); return; }
+    let cancelled = false;
+    let pending = linkVerifications.get(token);
+    if (!pending) { pending = api.verifyEmailLink(token); linkVerifications.set(token, pending); }
+    pending.then(async (result) => {
+      if (cancelled) return;
+      if ("needsProfile" in result) { setTicket(result.ticket); setEmail(result.email); setState("profile"); return; }
+      await preloadPhotoBriefly(result.user.picture, 512, 1200);
+      completeRef.current(result.user, result.token);
+      navigate("/", { replace: true });
+    }).catch((cause) => { if (cancelled) return; setError(cause instanceof Error ? cause.message : "Could not verify your sign-in link."); setState("error"); });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function choosePhoto(file?: File) {
+    if (!file) return;
+    try { setPhotoData(await optimizeImageFile(file, 512, 512)); setError(""); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare the profile photo."); }
+  }
+  async function finish(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !firstName.trim() || !lastName.trim()) return;
+    setBusy(true); setError("");
+    try {
+      const result = await api.completeEmailSignup(email, ticket, firstName.trim(), lastName.trim());
+      let user = result.user;
+      if (photoData) {
+        try { user = (await api.uploadProfilePicture(photoData, result.token)).user; }
+        catch (photoError) { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: photoError instanceof Error ? `Account created. Add your photo later from Edit profile: ${photoError.message}` : "Account created. You can add your photo later from Edit profile." } })); }
+      }
+      completeAuth(user, result.token);
+      navigate("/", { replace: true });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create your account."); }
+    finally { setBusy(false); }
+  }
+  if (state === "verifying") return <StandaloneLoading label="Signing you in…"/>;
+  if (state === "error") return <StandaloneError message={error} action={<Link to="/" className="button button-primary"><ArrowLeft size={16}/> Back to MEET ENIHAKOLE</Link>}/>;
+  return <Modal onClose={() => navigate("/", { replace: true })} wide={false}>
+    <div className="auth-modal-content guest-modal-content auth-signup-mode"><div className="signup-avatar-slot">
+      <button type="button" className="signup-avatar-button" onClick={() => photoRef.current?.click()} aria-label={photoData ? "Change profile photo" : "Add profile photo"}>
+        {photoData || firstName.trim() ? <ProfilePhoto key={photoData ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={photoData || undefined} name={firstName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
+        <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
+      </button>
+      <input ref={photoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }}/>
+    </div><p className="section-overline">EMAIL VERIFIED</p><h2>One last step</h2><p className="modal-subtitle">Tell us your name. A profile photo is optional.</p>
+      <form className="form-stack auth-email-form" onSubmit={(event) => void finish(event)} noValidate>
+        <div className="guest-modal-fields auth-signup-fields">
+          <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="given-name" placeholder="First name" maxLength={40}/></label>
+          <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" placeholder="Last name" maxLength={40}/></label>
+        </div>
+        <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Creating account…</> : "Create account"}</button>
+        {error && <div className="inline-error" role="alert">{error}</div>}
+      </form>
+      <p className="auth-legal"><ShieldCheck size={13}/> Join, schedule and manage meetings. A profile photo is optional.</p>
+    </div>
+  </Modal>;
 }
 
-type AuthStep = "choose" | "email" | "code" | "profile";
+type AuthStep = "choose" | "email" | "sent" | "profile";
+const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => void; onAuthenticated: (user: User, token: string) => void; currentName?: string }) {
   // Someone who has signed in on this device before sees "Continue with email"; a first-timer sees "Create account with email".
@@ -5574,17 +5608,9 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [step, setStep] = useState<AuthStep>("choose");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState(knownEmail);
-  const [code, setCode] = useState("");
-  const [codeInvalid, setCodeInvalid] = useState(false);
-  const [codeReset, setCodeReset] = useState(0);
-  const [ticket, setTicket] = useState("");
+  const pollSecretRef = useRef("");
   const [resendIn, setResendIn] = useState(0);
-  const [signupPhotoData, setSignupPhotoData] = useState("");
-  const [signupPhotoPreview, setSignupPhotoPreview] = useState("");
-  const signupPhotoRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const emailValid = /^\S+@\S+\.\S+$/.test(email.trim());
 
@@ -5593,24 +5619,31 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
     const timer = window.setTimeout(() => setResendIn((value) => value - 1), 1000);
     return () => window.clearTimeout(timer);
   }, [resendIn]);
+  // The sign-in link may be opened in another browser or in the installed app: this device keeps checking and signs in as soon as the link is used.
+  useEffect(() => {
+    if (step !== "sent") return;
+    let stopped = false; let timer = 0;
+    const check = async () => {
+      if (stopped) return;
+      try {
+        const result = await api.emailLinkStatus(email.trim(), pollSecretRef.current);
+        if (stopped) return;
+        if (result.status === "approved") { stopped = true; onAuthenticated(result.user, result.token); return; }
+      } catch { /* keep waiting */ }
+      if (!stopped) timer = window.setTimeout(check, 3000);
+    };
+    timer = window.setTimeout(check, 3000);
+    const onVisible = () => { if (document.visibilityState === "visible") { window.clearTimeout(timer); void check(); } };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { stopped = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, email]);
   // Focus the email box once the sheet has finished sliding in (no keyboard/animation fight on phones).
   useEffect(() => {
     if (step !== "email") return;
     const timer = window.setTimeout(() => emailRef.current?.focus({ preventScroll: true }), window.innerWidth <= 720 ? 360 : 60);
     return () => window.clearTimeout(timer);
   }, [step]);
-
-  async function chooseSignupPhoto(file?: File) {
-    if (!file) return;
-    try {
-      const data = await optimizeImageFile(file, 512, 512);
-      setSignupPhotoData(data);
-      setSignupPhotoPreview(data);
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not prepare the profile photo.");
-    }
-  }
 
   async function handleCredential(credential: string) {
     setBusy(true); setError("");
@@ -5623,101 +5656,50 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
     } finally { setBusy(false); }
   }
 
-  async function requestCode(event?: FormEvent) {
+  async function requestLink(event?: FormEvent) {
     event?.preventDefault();
     if (busy || !emailValid) return;
     setBusy(true); setError("");
     try {
-      await api.requestEmailCode(email.trim());
-      setCode(""); setCodeInvalid(false); setCodeReset((value) => value + 1); setResendIn(45);
-      setStep("code");
-      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Verification code sent. Check your inbox." } }));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not send the verification code."); }
+      pollSecretRef.current = randomHex(24);
+      await api.requestEmailLink(email.trim(), pollSecretRef.current);
+      setResendIn(30);
+      setStep("sent");
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Sign-in link sent. Check your inbox." } }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not send the sign-in link."); }
     finally { setBusy(false); }
   }
 
-  async function resendCode() {
+  async function resendLink() {
     if (busy || resendIn > 0) return;
     setBusy(true); setError("");
     try {
-      await api.requestEmailCode(email.trim());
-      setCode(""); setCodeInvalid(false); setCodeReset((value) => value + 1); setResendIn(45);
-      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new code has been sent." } }));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resend the code."); }
-    finally { setBusy(false); }
-  }
-
-  async function verifyCode(fullCode: string) {
-    if (busy || fullCode.length !== 6) return;
-    setBusy(true); setError(""); setCodeInvalid(false);
-    try {
-      const result = await api.verifyEmailCode(email.trim(), fullCode);
-      if ("needsProfile" in result) {
-        // First time with this email: the code is correct, now ask for the name (and an optional photo).
-        setTicket(result.ticket); setStep("profile");
-      } else {
-        // Existing account: names, photo and meetings come from the account itself.
-        onAuthenticated(result.user, result.token);
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not verify your email.");
-      setCodeInvalid(true); setCode(""); setCodeReset((value) => value + 1);
-    }
-    finally { setBusy(false); }
-  }
-
-  async function finishProfile(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !firstName.trim() || !lastName.trim()) return;
-    setBusy(true); setError("");
-    try {
-      const result = await api.completeEmailSignup(email.trim(), ticket, firstName.trim(), lastName.trim());
-      let authenticatedUser = result.user;
-      if (signupPhotoData) {
-        try {
-          authenticatedUser = (await api.uploadProfilePicture(signupPhotoData, result.token)).user;
-        } catch (photoError) {
-          window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: photoError instanceof Error ? `Account created. Add your photo later from Edit profile: ${photoError.message}` : "Account created. You can add your photo later from Edit profile." } }));
-        }
-      }
-      onAuthenticated(authenticatedUser, result.token);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create your account."); }
+      pollSecretRef.current = randomHex(24);
+      await api.requestEmailLink(email.trim(), pollSecretRef.current);
+      setResendIn(30);
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new sign-in link has been sent." } }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resend the link."); }
     finally { setBusy(false); }
   }
 
   const showEmailFlow = !currentName && step !== "choose";
-  const heading = currentName ? "Change account" : step === "code" ? "Check your email" : step === "profile" ? "One last step" : step === "email" ? (returning ? "Continue with email" : "Create your account") : "Good to have you here.";
+  const heading = currentName ? "Change account" : step === "sent" ? "Check your email" : step === "email" ? (returning ? "Continue with email" : "Create your account") : "Good to have you here.";
   const subtitle = currentName ? "Choose another Google account to switch. Closing this keeps your current account active."
-    : step === "code" ? `We sent a six-digit code to ${email.trim()}. It expires in 10 minutes.`
-    : step === "profile" ? "Tell us your name. A profile photo is optional."
-    : step === "email" ? "Enter your email address and we will send you a six-digit code."
+    : step === "sent" ? `We sent a sign-in link to ${email.trim()}. Tap it to continue. It expires in 15 minutes.`
+    : step === "email" ? "Enter your email address and we will send you a sign-in link."
     : "Continue with Google, or use your email address.";
-  return <Modal onClose={onClose} wide={false} closable={!currentName ? step !== "profile" : true}>
-    <div className={`auth-modal-content ${showEmailFlow ? "guest-modal-content auth-signup-mode" : ""}`}>{step === "profile" && showEmailFlow ? <div className="signup-avatar-slot">
-      <button type="button" className="signup-avatar-button" onClick={() => signupPhotoRef.current?.click()} aria-label={signupPhotoPreview ? "Change profile photo" : "Add profile photo"}>
-        {signupPhotoPreview || firstName.trim() ? <ProfilePhoto key={signupPhotoPreview ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={signupPhotoPreview || undefined} name={firstName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
-        <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
-      </button>
-      <input ref={signupPhotoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void chooseSignupPhoto(file); }}/>
-    </div> : <span className="modal-brand-icon"><BrandLogo/></span>}<p className="section-overline">WELCOME TO MEET ENIHAKOLE</p><h2>{heading}</h2><p className="modal-subtitle">{subtitle}</p>
-      {showEmailFlow ? <form className="form-stack auth-email-form" onSubmit={(event) => void (step === "email" ? requestCode(event) : step === "profile" ? finishProfile(event) : (event.preventDefault(), verifyCode(code)))} noValidate>
+  return <Modal onClose={onClose} wide={false} closable>
+    <div className={`auth-modal-content ${showEmailFlow ? "guest-modal-content auth-signup-mode" : ""}`}><span className="modal-brand-icon"><BrandLogo/></span><p className="section-overline">WELCOME TO MEET ENIHAKOLE</p><h2>{heading}</h2><p className="modal-subtitle">{subtitle}</p>
+      {showEmailFlow ? <form className="form-stack auth-email-form" onSubmit={(event) => void (step === "email" ? requestLink(event) : event.preventDefault())} noValidate>
         {step === "email" && <>
           <label><span>Email address</span><input ref={emailRef} type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="send" placeholder="you@example.com" maxLength={254}/></label>
-          <button type="submit" className="button button-primary button-full" disabled={busy || !emailValid}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending code…</> : <><Mail size={16}/> Send code</>}</button>
+          <button type="submit" className="button button-primary button-full" disabled={busy || !emailValid}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending link…</> : <><Mail size={16}/> Send sign-in link</>}</button>
           <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("choose"); setError(""); }}>Back</button>
         </>}
-        {step === "code" && <>
-          <OtpInput value={code} onChange={(next) => { setCode(next); setCodeInvalid(false); }} onComplete={(full) => void verifyCode(full)} disabled={busy} invalid={codeInvalid} resetSignal={codeReset}/>
-          <button type="submit" className="button button-primary button-full" disabled={busy || code.length !== 6}>{busy ? <><LoaderCircle size={16} className="spin"/> Verifying…</> : "Verify"}</button>
-          <button type="button" className="text-action centered-action" disabled={busy || resendIn > 0} onClick={() => void resendCode()}>{resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}</button>
-          <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("email"); setCode(""); setError(""); }}>Change email</button>
-        </>}
-        {step === "profile" && <>
-          <div className="guest-modal-fields auth-signup-fields">
-            <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="given-name" placeholder="First name" maxLength={40}/></label>
-            <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" placeholder="Last name" maxLength={40}/></label>
-          </div>
-          <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Creating account…</> : "Create account"}</button>
+        {step === "sent" && <>
+          <div className="auth-link-sent" role="status"><LoaderCircle size={15} className="spin"/> Waiting for you to open the link…</div>
+          <button type="button" className="text-action centered-action" disabled={busy || resendIn > 0} onClick={() => void resendLink()}>{resendIn > 0 ? `Resend link in ${resendIn}s` : "Resend link"}</button>
+          <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("email"); setError(""); }}>Change email</button>
         </>}
         {error && <div className="inline-error" role="alert">{error}</div>}
       </form> : <div className="form-stack">
@@ -5993,14 +5975,14 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
       if (!pinned) return;
       pinned = false; lastTop = -1; lastHeight = -1;
       backdrop.classList.remove("modal-kb", "modal-kb-release");
-      backdrop.style.removeProperty("--vv-top"); backdrop.style.removeProperty("--vv-h");
+      backdrop.style.removeProperty("--vv-top"); backdrop.style.removeProperty("--vv-h"); backdrop.style.removeProperty("--kb-gap");
     };
     // Keyboard closing: let the pinned sheet glide down to the full-height position, then drop the pin (no flash, no replayed entry animation).
     const release = () => {
       if (!pinned) return;
       if (releaseTimer) return;
       backdrop.classList.add("modal-kb-release");
-      backdrop.style.setProperty("--vv-top", "0px"); backdrop.style.setProperty("--vv-h", `${Math.round(Math.max(window.innerHeight, fullHeight))}px`);
+      backdrop.style.setProperty("--vv-top", "0px"); backdrop.style.setProperty("--vv-h", `${Math.round(Math.max(window.innerHeight, fullHeight))}px`); backdrop.style.setProperty("--kb-gap", "0px");
       releaseTimer = window.setTimeout(unpin, 240);
     };
     const revealField = () => {
@@ -6018,17 +6000,21 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
       const typing = window.innerWidth <= 720 && isField(focused) && panel.contains(focused);
       if (!pinned) fullHeight = Math.max(window.innerHeight, viewport.height);
       const covered = Math.max(window.innerHeight, fullHeight) - viewport.height;
-      const closing = pinned && lastHeight > 0 && viewport.height > lastHeight + 2; // keyboard is sliding away: glide down at once
-      if (!typing || covered < 90 || closing || viewport.scale > 1.02) { if (viewport.scale > 1.02) unpin(); else release(); return; }
+      // Stay pinned for as long as a field is focused and the keyboard covers the screen, even while its height changes
+      // (suggestion bar, autofill, language switch). Only a real keyboard dismissal releases the sheet.
+      if (!typing || covered < 90 || viewport.scale > 1.02) { if (viewport.scale > 1.02) unpin(); else release(); return; }
       if (releaseTimer) { window.clearTimeout(releaseTimer); releaseTimer = 0; backdrop.classList.remove("modal-kb-release"); }
       const top = Math.round(viewport.offsetTop); const height = Math.round(viewport.height);
+      // How much of the layout viewport the keyboard hides below the visible area: the sheet is lifted by exactly this much.
+      const gap = Math.max(0, Math.round(Math.max(window.innerHeight, fullHeight) - viewport.height - viewport.offsetTop));
       if (!pinned) { pinned = true; backdrop.classList.add("modal-kb"); }
       if (top !== lastTop) { lastTop = top; backdrop.style.setProperty("--vv-top", `${top}px`); }
       if (height !== lastHeight) { lastHeight = height; backdrop.style.setProperty("--vv-h", `${height}px`); }
+      backdrop.style.setProperty("--kb-gap", `${gap}px`);
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
     const settle = () => { schedule(); window.clearTimeout(settleTimer); settleTimer = window.setTimeout(() => { apply(); revealField(); }, 200); };
-    const onFocusOut = () => { window.clearTimeout(blurTimer); blurTimer = window.setTimeout(schedule, 40); };
+    const onFocusOut = () => { window.clearTimeout(blurTimer); blurTimer = window.setTimeout(schedule, 140); };
     viewport.addEventListener("resize", settle, { passive: true });
     viewport.addEventListener("scroll", schedule, { passive: true });
     document.addEventListener("focusin", settle);

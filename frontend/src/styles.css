@@ -4646,11 +4646,11 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
 .auth-email-form .text-action:disabled { opacity: .55; cursor: default; }
 
 /* ===== Sheets and the on-screen keyboard =====
-   While a field is focused and the keyboard is open, the sheet is pinned to the visible area (see Modal): no blur, no
-   transitions, no padding changes, so nothing can shake while typing. */
-.modal-backdrop.modal-kb { position: fixed; inset: auto; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto; height: var(--vv-h, 100dvh); padding: 0 !important; align-items: flex-end; overflow: hidden; -webkit-backdrop-filter: none; backdrop-filter: none; transition: none; }
+   While a field is focused and the keyboard is open, the sheet is lifted so it sits right above the keyboard (see Modal).
+   The dimmed, blurred backdrop keeps covering the whole screen down to the keyboard, so the page behind is never exposed. */
+.modal-backdrop.modal-kb { position: fixed; inset: auto; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto; height: calc(var(--vv-h, 100dvh) + var(--kb-gap, 0px)); box-sizing: border-box; padding: 0 !important; padding-bottom: var(--kb-gap, 0px) !important; align-items: flex-end; overflow: hidden; transition: none; }
 /* Keep the entry animations untouched while pinned/unpinned: switching animation to none and back replays them, which made sheets vanish and reappear when the keyboard closed. */
-.modal-backdrop.modal-kb.modal-kb-release { transition: height .2s cubic-bezier(.22,1,.36,1), top .2s cubic-bezier(.22,1,.36,1); will-change: height, top; }
+.modal-backdrop.modal-kb.modal-kb-release { transition: height .2s cubic-bezier(.22,1,.36,1), top .2s cubic-bezier(.22,1,.36,1), padding-bottom .2s cubic-bezier(.22,1,.36,1); will-change: height, top; }
 .modal-backdrop.modal-kb .modal-panel { max-height: calc(var(--vv-h, 100dvh) - 8px); padding-bottom: 0; }
 .modal-panel, .modal-backdrop { -webkit-tap-highlight-color: transparent; }
 .modal-panel input, .modal-panel textarea, .modal-panel select { touch-action: manipulation; scroll-margin: 0; }
@@ -4659,3 +4659,7 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
 .messages-modal-backdrop { transition: padding-bottom .24s cubic-bezier(.22,1,.36,1); }
 .messages-modal { transition: max-height .24s cubic-bezier(.22,1,.36,1); }
 html.keyboard-visible .messages-modal-backdrop, html.keyboard-visible .messages-modal { transition: none !important; }
+
+/* Email sign-in link: waiting state */
+.auth-link-sent { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--line, rgba(225,162,180,.18)); border-radius: 12px; font-size: 12px; font-weight: 700; color: #cdb8c0; text-align: center; }
+:root[data-theme="light"] .auth-link-sent { color: #7d6871; background: #fbf4f2; }

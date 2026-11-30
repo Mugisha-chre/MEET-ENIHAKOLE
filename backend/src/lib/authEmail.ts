@@ -1,5 +1,5 @@
 /**
- * Transactional auth emails (verification code, welcome, welcome back).
+ * Transactional auth emails (sign-in link, welcome, welcome back).
  * Table-based, inline-styled layout so it renders correctly in Gmail, Outlook and Apple Mail, and collapses
  * cleanly on phones (fluid 100% width card, large tappable code, no fixed pixel widths on small screens).
  */
@@ -61,17 +61,17 @@ const h1 = (text: string) => `<h1 class="t" style="margin:18px 0 10px;text-align
 const p = (text: string, extra = "") => `<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:${INK};${extra}">${text}</p>`;
 const button = (href: string, label: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" class="btn" style="padding:6px 0 4px;"><a href="${esc(href)}" style="display:inline-block;padding:13px 24px;border-radius:12px;background:${BRAND};color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;">${esc(label)}</a></td></tr></table>`;
 
-export function verificationEmail(input: { firstName: string; code: string; existingAccount: boolean }): { subject: string; html: string; text: string } {
+export function signInLinkEmail(input: { firstName: string; url: string; existingAccount: boolean }): { subject: string; html: string; text: string } {
   const name = esc(input.firstName || "there");
-  const codeBlock = `<div class="code" style="margin:20px 0;padding:18px 10px;background:${SOFT};border:1px solid ${LINE};border-radius:14px;text-align:center;font-family:'SF Mono',Menlo,Consolas,monospace;font-size:30px;font-weight:800;letter-spacing:8px;color:${BRAND_DARK};white-space:nowrap;overflow:hidden;">${esc(input.code)}</div>`;
   const body = input.existingAccount
-    ? `${h1(`Welcome back, ${name}`)}${p("Use this code to sign in to your account:", "text-align:center;")}${codeBlock}`
-    : `${h1("Welcome to MEET ENIHAKOLE")}${p(name === "there" ? "Hello," : `Hello ${name},`)}${p("Use this code to verify your email and finish creating your account:")}${codeBlock}`;
-  const tail = p("This code expires in 10 minutes. If you did not request it, you can safely ignore this email.", `font-size:13px;color:${MUTED};text-align:center;`);
+    ? `${h1(`Welcome back, ${name}`)}${p("Tap the button below to sign in to your account. No code to type.", "text-align:center;")}`
+    : `${h1("Welcome to MEET ENIHAKOLE")}${p(name === "there" ? "Hello," : `Hello ${name},`)}${p("Tap the button below to verify your email and finish creating your account.")}`;
+  const fallback = p(`Button not working? Copy and paste this link into your browser:<br/><span style="word-break:break-all;font-size:12px;color:${MUTED};">${esc(input.url)}</span>`, `font-size:13px;color:${MUTED};text-align:center;margin-top:14px;`);
+  const tail = p("This link expires in 15 minutes and works once. If you did not request it, you can safely ignore this email.", `font-size:13px;color:${MUTED};text-align:center;`);
   return {
-    subject: input.existingAccount ? "Your MEET ENIHAKOLE sign-in code" : "Your MEET ENIHAKOLE verification code",
-    html: shell({ preheader: `Your code is ${input.code}. It expires in 10 minutes.`, title: "Your verification code", bodyHtml: body + tail }),
-    text: `Your MEET ENIHAKOLE code is ${input.code}. It expires in 10 minutes. If you did not request it, ignore this email.`,
+    subject: input.existingAccount ? "Sign in to MEET ENIHAKOLE" : "Verify your email for MEET ENIHAKOLE",
+    html: shell({ preheader: "Tap to sign in. The link expires in 15 minutes.", title: "Your sign-in link", bodyHtml: body + button(input.url, input.existingAccount ? "Sign in" : "Verify email") + fallback + tail }),
+    text: `${input.existingAccount ? "Sign in to" : "Verify your email for"} MEET ENIHAKOLE: ${input.url}\n\nThis link expires in 15 minutes and works once. If you did not request it, ignore this email.`,
   };
 }
 

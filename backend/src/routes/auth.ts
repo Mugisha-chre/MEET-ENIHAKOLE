@@ -8,17 +8,24 @@ import { UserSession } from "../models/UserSession.js";
 import { PlatformEvent } from "../models/PlatformEvent.js";
 import { EmailVerification } from "../models/EmailVerification.js";
 import crypto from "node:crypto";
-import { sendEmail, verificationEmail, welcomeBackEmail, welcomeEmail } from "../lib/authEmail.js";
+import { appBaseUrl, sendEmail, signInLinkEmail, welcomeBackEmail, welcomeEmail } from "../lib/authEmail.js";
 
 const router = Router();
 // Email verification is independently rate-limited even when the optional
 // global API limits are disabled for large choir gatherings.
+const emailLinkPollLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 600,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ error: "Too many checks. Please try again shortly." }),
+});
 const emailCodeRequestLimiter = rateLimit({
   windowMs: 15 * 60_000,
   limit: 8,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  handler: (_req, res) => res.status(429).json({ error: "Too many verification requests. Please try again later." }),
+  handler: (_req, res) => res.status(429).json({ error: "Too many sign-in link requests. Please try again later." }),
 });
 const emailCodeVerifyLimiter = rateLimit({
   windowMs: 15 * 60_000,
@@ -42,14 +49,21 @@ const emailRequestSchema = z.object({
   lastName: z.string().trim().max(40).regex(/^[^<>\u0000-\u001f]*$/).optional().default(""),
   email: z.string().trim().email().max(254),
 });
-const emailVerifySchema = emailRequestSchema.extend({ code: z.string().trim().regex(/^\d{6}$/) });
-function emailCodeHash(email: string, code: string): string {
+const linkRequestSchema = z.object({ email: z.string().trim().email().max(254), pollSecret: z.string().regex(/^[a-f0-9]{32,64}$/).optional() });
+const linkVerifySchema = z.object({ token: z.string().trim().regex(/^[a-f0-9]{64}$/) });
+const linkPollSchema = z.object({ email: z.string().trim().email().max(254), pollSecret: z.string().regex(/^[a-f0-9]{32,64}$/) });
+function authSecret(): string {
   const secret = process.env.EMAIL_CODE_SECRET?.trim() || process.env.JWT_SECRET?.trim() || "";
   if (secret.length < 32) throw new Error("EMAIL_CODE_SECRET or a 32-character JWT_SECRET must be configured.");
-  return crypto.createHmac("sha256", secret).update(`${email.toLowerCase()}:${code}`).digest("hex");
+  return secret;
 }
-async function deliverEmailCode(email: string, firstName: string, code: string, existingAccount: boolean): Promise<void> {
-  await sendEmail(email, verificationEmail({ firstName, code, existingAccount }));
+// Sign-in link tokens and the originating device's poll secret are stored only as keyed hashes.
+const linkDigest = (kind: "link" | "poll", value: string) => crypto.createHmac("sha256", authSecret()).update(`${kind}:${value}`).digest("hex");
+const LINK_LIFETIME_MS = 15 * 60_000;
+function signInLinkUrl(token: string): string {
+  const base = appBaseUrl();
+  if (!base) throw new Error("Email sign-in is not configured. Add FRONTEND_APP_URL to the backend environment.");
+  return `${base}/auth/verify#token=${token}`;
 }
 const firstNameOf = (displayName: string) => String(displayName || "").trim().split(/\s+/)[0] || "";
 // Welcome / welcome-back emails are a courtesy: they never block or fail a login.
@@ -90,8 +104,8 @@ function safePicture(value: unknown): string {
 }
 
 
-router.post("/register/request-code", emailCodeRequestLimiter, async (req, res) => {
-  const parsed = emailRequestSchema.safeParse(req.body ?? {});
+router.post("/register/request-link", emailCodeRequestLimiter, async (req, res) => {
+  const parsed = linkRequestSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Enter a valid email address." });
   const email = parsed.data.email.toLowerCase();
   try {
@@ -99,55 +113,82 @@ router.post("/register/request-code", emailCodeRequestLimiter, async (req, res) 
     if (existing?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
     const greetingName = firstNameOf(String(existing?.displayName || "")) || "there";
     const recent = await EmailVerification.findOne({ email }).select("sentAt").lean();
-    if (recent?.sentAt && Date.now() - new Date(recent.sentAt).getTime() < 45_000) return res.status(429).json({ error: "A code was sent recently. Check your inbox before requesting another." });
-    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-    const codeHash = emailCodeHash(email, code);
-    await EmailVerification.findOneAndUpdate({ email }, { $set: { email, codeHash, firstName: greetingName, lastName: "-", expiresAt: new Date(Date.now() + 10 * 60_000), attempts: 0, sentAt: new Date() }, $unset: { ticketHash: "", verifiedAt: "" } }, { upsert: true, new: true, setDefaultsOnInsert: true });
-    await deliverEmailCode(email, greetingName, code, Boolean(existing));
-    return res.json({ success: true, isNewUser: !existing, expiresInSeconds: 600, message: "A six-digit verification code has been sent to your email." });
+    if (recent?.sentAt && Date.now() - new Date(recent.sentAt).getTime() < 30_000) return res.status(429).json({ error: "A link was sent recently. Check your inbox before requesting another." });
+    const token = crypto.randomBytes(32).toString("hex");
+    const url = signInLinkUrl(token);
+    const $set: Record<string, unknown> = { email, codeHash: linkDigest("link", token), firstName: greetingName, lastName: "-", expiresAt: new Date(Date.now() + LINK_LIFETIME_MS), attempts: 0, sentAt: new Date() };
+    const $unset: Record<string, ""> = { ticketHash: "", verifiedAt: "", approvedAt: "", linkUsedAt: "" };
+    if (parsed.data.pollSecret) $set.pollHash = linkDigest("poll", parsed.data.pollSecret); else $unset.pollHash = "";
+    await EmailVerification.findOneAndUpdate({ email }, { $set, $unset }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    await sendEmail(email, signInLinkEmail({ firstName: greetingName, url, existingAccount: Boolean(existing) }));
+    return res.json({ success: true, isNewUser: !existing, expiresInSeconds: LINK_LIFETIME_MS / 1000, message: "A sign-in link has been sent to your email." });
   } catch (error) {
-    console.error("[auth/register/request-code] failed", error instanceof Error ? error.message : error);
-    return res.status(503).json({ error: error instanceof Error ? error.message : "Could not send your verification code. Please try again." });
+    console.error("[auth/register/request-link] failed", error instanceof Error ? error.message : error);
+    return res.status(503).json({ error: error instanceof Error ? error.message : "Could not send your sign-in link. Please try again." });
   }
 });
 
-router.post("/register/verify-code", emailCodeVerifyLimiter, async (req, res) => {
-  const parsed = emailVerifySchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter the email address and the six-digit code." });
-  const email = parsed.data.email.toLowerCase();
+// Called by the page the email link opens. Existing accounts are signed in at once; new emails get a one-time ticket to finish their profile.
+router.post("/register/verify-link", emailCodeVerifyLimiter, async (req, res) => {
+  const parsed = linkVerifySchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "This sign-in link is not valid. Request a new one." });
   try {
-    const challenge = await EmailVerification.findOne({ email, expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } });
-    if (!challenge) return res.status(400).json({ error: "This verification code expired or is no longer valid. Request a new code." });
-    const expected = Buffer.from(challenge.codeHash, "hex");
-    const supplied = Buffer.from(emailCodeHash(email, parsed.data.code), "hex");
-    if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
-      challenge.attempts += 1;
-      await challenge.save();
-      return res.status(401).json({ error: "That verification code is incorrect. Check the email and try again." });
-    }
+    const challenge = await EmailVerification.findOne({ codeHash: linkDigest("link", parsed.data.token), expiresAt: { $gt: new Date() } });
+    if (!challenge || challenge.linkUsedAt) return res.status(400).json({ error: "This sign-in link expired or was already used. Request a new one." });
+    const email = challenge.email.toLowerCase();
     const user = await User.findOne({ email });
     if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
+    challenge.linkUsedAt = new Date();
     if (!user) {
-      // Code is correct but no account exists yet: hand back a one-time ticket so the person can finish setting up
-      // (first name, last name, optional photo) without having to verify again.
       const ticket = crypto.randomBytes(32).toString("hex");
       challenge.ticketHash = ticketHash(ticket);
       challenge.verifiedAt = new Date();
       challenge.expiresAt = new Date(Date.now() + 20 * 60_000);
       await challenge.save();
-      return res.json({ needsProfile: true, ticket });
+      return res.json({ needsProfile: true, ticket, email });
     }
-    await EmailVerification.deleteOne({ _id: challenge._id });
+    await finishChallenge(challenge);
     const result = await issueEmailSession(user, req);
-    void PlatformEvent.create({ category: "auth", action: "email_verified_login", actorId: result.user.id, actorName: result.user.displayName, path: "/api/auth/register/verify-code" }).catch(() => undefined);
+    void PlatformEvent.create({ category: "auth", action: "email_link_login", actorId: result.user.id, actorName: result.user.displayName, path: "/api/auth/register/verify-link" }).catch(() => undefined);
     sendCourtesyEmail(email, welcomeBackEmail({ firstName: firstNameOf(result.user.displayName) }));
-    return res.json({ ...result, isNewUser: false });
+    return res.json({ ...result, isNewUser: false, email });
   } catch (error) {
-    console.error("[auth/register/verify-code] failed", error instanceof Error ? error.message : error);
-    return res.status(500).json({ error: "Could not verify your account. Please try again." });
+    console.error("[auth/register/verify-link] failed", error instanceof Error ? error.message : error);
+    return res.status(500).json({ error: "Could not verify your sign-in link. Please try again." });
   }
 });
 
+// The device that asked for the link polls here: once the link has been opened (maybe in another browser), it is signed in too.
+router.post("/register/link-status", emailLinkPollLimiter, async (req, res) => {
+  const parsed = linkPollSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Invalid request." });
+  const email = parsed.data.email.toLowerCase();
+  try {
+    const challenge = await EmailVerification.findOne({ email, expiresAt: { $gt: new Date() } });
+    const stored = challenge?.pollHash ? Buffer.from(challenge.pollHash, "hex") : null;
+    const supplied = Buffer.from(linkDigest("poll", parsed.data.pollSecret), "hex");
+    if (!challenge || !stored || stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) return res.json({ status: "waiting" });
+    if (!challenge.approvedAt) return res.json({ status: "waiting" });
+    const user = await User.findOne({ email });
+    if (!user || user.accountStatus === "suspended") return res.json({ status: "waiting" });
+    await EmailVerification.deleteOne({ _id: challenge._id });
+    const result = await issueEmailSession(user, req);
+    return res.json({ status: "approved", ...result });
+  } catch (error) {
+    console.error("[auth/register/link-status] failed", error instanceof Error ? error.message : error);
+    return res.json({ status: "waiting" });
+  }
+});
+
+// Keep a verified challenge briefly when another device is waiting for it; otherwise remove it.
+async function finishChallenge(challenge: any) {
+  if (challenge.pollHash) {
+    challenge.approvedAt = new Date();
+    challenge.ticketHash = undefined;
+    challenge.expiresAt = new Date(Date.now() + 10 * 60_000);
+    await challenge.save();
+  } else await EmailVerification.deleteOne({ _id: challenge._id });
+}
 const completeSchema = z.object({
   email: z.string().trim().email().max(254),
   ticket: z.string().trim().regex(/^[a-f0-9]{64}$/),
@@ -163,7 +204,7 @@ router.post("/register/complete", emailCodeVerifyLimiter, async (req, res) => {
     const stored = challenge?.ticketHash ? Buffer.from(challenge.ticketHash, "hex") : null;
     const supplied = Buffer.from(ticketHash(parsed.data.ticket), "hex");
     if (!challenge || !stored || stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) {
-      return res.status(400).json({ error: "Your verification expired. Please request a new code." });
+      return res.status(400).json({ error: "Your sign-in link expired. Please request a new one." });
     }
     let user = await User.findOne({ email });
     if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
@@ -173,7 +214,7 @@ router.post("/register/complete", emailCodeVerifyLimiter, async (req, res) => {
       user = await User.create({ email, displayName, picture: "", platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" });
       isNewUser = true;
     }
-    await EmailVerification.deleteOne({ _id: challenge._id });
+    await finishChallenge(challenge);
     const result = await issueEmailSession(user, req);
     void PlatformEvent.create({ category: "auth", action: isNewUser ? "email_account_created" : "email_verified_login", actorId: result.user.id, actorName: result.user.displayName, path: "/api/auth/register/complete" }).catch(() => undefined);
     sendCourtesyEmail(email, isNewUser ? welcomeEmail({ firstName: firstNameOf(result.user.displayName) }) : welcomeBackEmail({ firstName: firstNameOf(result.user.displayName) }));

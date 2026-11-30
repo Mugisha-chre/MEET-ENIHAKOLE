@@ -7,6 +7,7 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
+  "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
   "background_color": "#551b33",
   "theme_color": "#8f2141",
   "categories": ["social", "productivity"],
