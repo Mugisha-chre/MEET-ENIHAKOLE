@@ -4554,16 +4554,16 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
 .mobile-pill-nav { display: none; }
 @media (max-width: 720px) {
   .mobile-pill-nav {
-    --mpn-glass: rgba(255, 255, 255, .11); --mpn-glass-2: rgba(255, 255, 255, .04); --mpn-edge: transparent; --mpn-halo: rgba(120, 108, 115, .38); --mpn-create-bg: rgba(176, 45, 80, .30); --mpn-create-fg: #ffd9e3; --mpn-create-ring: rgba(255, 255, 255, .14); --mpn-hi: rgba(255, 255, 255, .07); --mpn-icon: rgba(255, 255, 255, .92); --mpn-shadow: rgba(0, 0, 0, .28);
+    --mpn-glass: rgba(34, 23, 29, .66); --mpn-glass-2: rgba(34, 23, 29, .52); --mpn-edge: transparent; --mpn-halo: rgba(255, 255, 255, .09); --mpn-create-bg: #4a1c2d; --mpn-create-fg: #ffd9e3; --mpn-create-ring: rgba(255, 255, 255, .16); --mpn-hi: rgba(255, 255, 255, .07); --mpn-icon: rgba(255, 255, 255, .92); --mpn-shadow: rgba(0, 0, 0, .28);
     --mpn-accent: #8f2141; --mpn-accent-2: #b02d50; --mpn-step: 48px;
-    position: fixed; z-index: 22; left: calc(14px + env(safe-area-inset-left, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); right: auto; width: auto;
-    display: block; box-sizing: border-box; padding: 0; border-radius: 999px; background: transparent; border: 0; box-shadow: none; -webkit-tap-highlight-color: transparent;
+    position: fixed; z-index: 22; left: calc(-6px + env(safe-area-inset-left, 0px)); bottom: calc(-8px + env(safe-area-inset-bottom, 0px)); right: auto; width: auto;
+    display: block; box-sizing: border-box; padding: 20px; background: transparent; border: 0; box-shadow: none; pointer-events: none; -webkit-tap-highlight-color: transparent;
   }
-  :root[data-theme="light"] .mobile-pill-nav { --mpn-glass: rgba(255, 255, 255, .62); --mpn-glass-2: rgba(255, 255, 255, .42); --mpn-edge: rgba(255, 255, 255, .85); --mpn-halo: transparent; --mpn-create-bg: rgba(255, 255, 255, .95); --mpn-create-fg: #8f2141; --mpn-create-ring: transparent; --mpn-hi: rgba(255, 255, 255, .35); --mpn-icon: #6a2e41; --mpn-shadow: rgba(91, 42, 57, .18); }
+  :root[data-theme="light"] .mobile-pill-nav { --mpn-glass: rgba(255, 255, 255, .62); --mpn-glass-2: rgba(255, 255, 255, .42); --mpn-edge: rgba(255, 255, 255, .85); --mpn-halo: rgba(255, 255, 255, .0); --mpn-create-bg: #ffffff; --mpn-create-fg: #8f2141; --mpn-create-ring: transparent; --mpn-hi: rgba(255, 255, 255, .35); --mpn-icon: #6a2e41; --mpn-shadow: rgba(91, 42, 57, .18); }
   .mpn-pill {
-    position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 52px; padding: 5px; border-radius: 999px;
+    position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 52px; padding: 5px; border-radius: 999px; pointer-events: auto; isolation: isolate;
     background: linear-gradient(120deg, var(--mpn-glass), var(--mpn-glass-2));
-    border: 1px solid var(--mpn-edge); box-shadow: 0 6px 18px var(--mpn-shadow), 0 0 14px 2px var(--mpn-halo), inset 0 1px 0 var(--mpn-hi);
+    border: 1px solid var(--mpn-edge); box-shadow: 0 6px 16px var(--mpn-shadow), inset 0 0 0 1px var(--mpn-halo), inset 0 1px 0 var(--mpn-hi);
     -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
   }
   .mpn-pill.mpn-has-create { --mpn-step: 96px; }
@@ -4618,3 +4618,13 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
 :root:not([data-theme="light"]) .auth-email-form input::placeholder, :root:not([data-theme="light"]) .auth-signup-fields input::placeholder { color: #a8949c; opacity: .7; }
 :root:not([data-theme="light"]) .profile-edit-content input[readonly] { background: rgba(255, 255, 255, .03); color: #cdbac2; }
 :root:not([data-theme="light"]) .auth-email-form label > span, :root:not([data-theme="light"]) .guest-modal-fields label span { color: #f4e9ed; }
+
+/* Root-cause fix for the bottom bar sliding below the screen: the app shell used `height: 100vh` (the tallest viewport, URL bar hidden) and
+   `contain: layout`, which made the shell the containing block of every fixed element. With the browser URL bar showing, the shell was taller
+   than the visible screen, so the fixed bottom bar sat under the screen edge until the page was scrolled. Size the shell to the dynamic
+   viewport and stop it from capturing fixed children, so the bar always anchors to what is actually visible. */
+@supports (height: 100dvh) {
+  .app-shell, .main-shell { height: 100dvh; }
+  body { min-height: 100dvh; }
+}
+.app-shell, .main-shell { contain: style; }
