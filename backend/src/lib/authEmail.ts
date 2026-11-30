@@ -3,6 +3,8 @@
  * Table-based, inline-styled layout so it renders correctly in Gmail, Outlook and Apple Mail, and collapses
  * cleanly on phones (fluid 100% width card, large tappable code, no fixed pixel widths on small screens).
  */
+import { EMAIL_LOGO_BASE64, EMAIL_LOGO_CID } from "./emailLogo.js";
+
 const BRAND = "#8f2141";
 const BRAND_DARK = "#5e1f35";
 const INK = "#3b2630";
@@ -25,10 +27,7 @@ export function appBaseUrl(): string {
 }
 
 function shell(opts: { preheader: string; title: string; bodyHtml: string }): string {
-  const base = appBaseUrl();
-  const logo = base && !/localhost|127\.0\.0\.1/i.test(base)
-    ? `<img src="${base}/icon-192.png" width="52" height="52" alt="" style="display:block;margin:0 auto 14px;border:0;border-radius:14px;width:52px;height:52px;"/>`
-    : "";
+  const logo = `<img src="cid:${EMAIL_LOGO_CID}" width="52" height="52" alt="MEET ENIHAKOLE" style="display:block;margin:0 auto 14px;border:0;border-radius:14px;width:52px;height:52px;"/>`;
   return `<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -38,9 +37,9 @@ function shell(opts: { preheader: string; title: string; bodyHtml: string }): st
   @media only screen and (max-width:480px){
     .wrap{padding:14px 10px !important}
     .card-pad{padding:26px 18px !important}
-    .code{font-size:30px !important;letter-spacing:6px !important;padding:16px 8px !important}
-    h1.t{font-size:22px !important}
-    .btn a{display:block !important}
+    .code{font-size:26px !important;letter-spacing:4px !important;padding:14px 6px !important}
+    h1.t{font-size:17px !important}
+    .btn a{display:block !important;padding:13px 10px !important;font-size:13px !important}
   }
 </style></head>
 <body style="margin:0;padding:0;background:${PAGE_BG};-webkit-text-size-adjust:100%;">
@@ -50,7 +49,7 @@ function shell(opts: { preheader: string; title: string; bodyHtml: string }): st
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
     <tr><td style="height:6px;background:linear-gradient(90deg,${BRAND_DARK},${BRAND});border-radius:16px 16px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
     <tr><td class="card-pad" style="background:${CARD_BG};border:1px solid ${LINE};border-top:0;border-radius:0 0 16px 16px;padding:34px 32px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:${INK};">
-      <div style="text-align:center;">${logo}<div style="font-size:11px;font-weight:700;letter-spacing:.16em;color:${BRAND};text-transform:uppercase;">MEET ENIHAKOLE</div></div>
+      <div style="text-align:center;">${logo}<div style="font-size:11px;font-weight:700;letter-spacing:.12em;color:${BRAND};text-transform:uppercase;white-space:nowrap;">MEET ENIHAKOLE</div></div>
       ${opts.bodyHtml}
     </td></tr>
     <tr><td style="padding:18px 8px 0;text-align:center;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:${MUTED};">
@@ -60,13 +59,13 @@ function shell(opts: { preheader: string; title: string; bodyHtml: string }): st
 </td></tr></table></body></html>`;
 }
 
-const h1 = (text: string) => `<h1 class="t" style="margin:18px 0 10px;text-align:center;font-size:25px;line-height:1.25;font-weight:800;color:${INK};">${text}</h1>`;
+const h1 = (text: string) => `<h1 class="t" style="margin:18px 0 10px;text-align:center;font-size:21px;line-height:1.3;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${INK};">${text}</h1>`;
 const p = (text: string, extra = "") => `<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:${INK};${extra}">${text}</p>`;
-const button = (href: string, label: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" class="btn" style="padding:6px 0 4px;"><a href="${esc(href)}" style="display:inline-block;padding:14px 30px;border-radius:12px;background:${BRAND};color:#ffffff;font-size:15px;font-weight:700;text-decoration:none;">${esc(label)}</a></td></tr></table>`;
+const button = (href: string, label: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" class="btn" style="padding:6px 0 4px;"><a href="${esc(href)}" style="display:inline-block;padding:13px 24px;border-radius:12px;background:${BRAND};color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;">${esc(label)}</a></td></tr></table>`;
 
 export function verificationEmail(input: { firstName: string; code: string; existingAccount: boolean }): { subject: string; html: string; text: string } {
   const name = esc(input.firstName || "there");
-  const codeBlock = `<div class="code" style="margin:20px 0;padding:18px 10px;background:${SOFT};border:1px solid ${LINE};border-radius:14px;text-align:center;font-family:'SF Mono',Menlo,Consolas,monospace;font-size:36px;font-weight:800;letter-spacing:10px;color:${BRAND_DARK};">${esc(input.code)}</div>`;
+  const codeBlock = `<div class="code" style="margin:20px 0;padding:18px 10px;background:${SOFT};border:1px solid ${LINE};border-radius:14px;text-align:center;font-family:'SF Mono',Menlo,Consolas,monospace;font-size:30px;font-weight:800;letter-spacing:8px;color:${BRAND_DARK};white-space:nowrap;overflow:hidden;">${esc(input.code)}</div>`;
   const body = input.existingAccount
     ? `${h1(`Welcome back, ${name}`)}${p("Use this code to sign in to your account:", "text-align:center;")}${codeBlock}`
     : `${h1("Welcome to MEET ENIHAKOLE")}${p(name === "there" ? "Hello," : `Hello ${name},`)}${p("Use this code to verify your email and finish creating your account:")}${codeBlock}`;
@@ -108,7 +107,7 @@ export async function sendEmail(to: string, message: { subject: string; html: st
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [to], subject: message.subject, html: message.html, text: message.text }),
+    body: JSON.stringify({ from, to: [to], subject: message.subject, html: message.html, text: message.text, attachments: message.html.includes(`cid:${EMAIL_LOGO_CID}`) ? [{ filename: "logo.png", content: EMAIL_LOGO_BASE64, content_type: "image/png", content_id: EMAIL_LOGO_CID }] : undefined }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {

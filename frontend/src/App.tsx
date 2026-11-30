@@ -5986,11 +5986,21 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
     if (!viewport || !backdrop || !panel) return;
     let raf = 0; let settleTimer = 0; let blurTimer = 0; let lastTop = -1; let lastHeight = -1; let pinned = false;
     const isField = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.matches("input:not([type=file]):not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select, [contenteditable='true']");
+    let releaseTimer = 0;
     const unpin = () => {
+      window.clearTimeout(releaseTimer); releaseTimer = 0;
       if (!pinned) return;
       pinned = false; lastTop = -1; lastHeight = -1;
-      backdrop.classList.remove("modal-kb");
+      backdrop.classList.remove("modal-kb", "modal-kb-release");
       backdrop.style.removeProperty("--vv-top"); backdrop.style.removeProperty("--vv-h");
+    };
+    // Keyboard closing: let the pinned sheet glide down to the full-height position, then drop the pin (no flash, no replayed entry animation).
+    const release = () => {
+      if (!pinned) return;
+      if (releaseTimer) return;
+      backdrop.classList.add("modal-kb-release");
+      backdrop.style.setProperty("--vv-top", "0px"); backdrop.style.setProperty("--vv-h", `${Math.round(window.innerHeight)}px`);
+      releaseTimer = window.setTimeout(unpin, 260);
     };
     const revealField = () => {
       const field = document.activeElement;
@@ -6006,7 +6016,8 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
       const focused = document.activeElement;
       const typing = window.innerWidth <= 720 && isField(focused) && panel.contains(focused);
       const covered = window.innerHeight - viewport.height;
-      if (!typing || covered < 90 || viewport.scale > 1.02) { unpin(); return; }
+      if (!typing || covered < 90 || viewport.scale > 1.02) { if (viewport.scale > 1.02) unpin(); else release(); return; }
+      if (releaseTimer) { window.clearTimeout(releaseTimer); releaseTimer = 0; backdrop.classList.remove("modal-kb-release"); }
       const top = Math.round(viewport.offsetTop); const height = Math.round(viewport.height);
       if (!pinned) { pinned = true; backdrop.classList.add("modal-kb"); }
       if (top !== lastTop) { lastTop = top; backdrop.style.setProperty("--vv-top", `${top}px`); }
@@ -6020,7 +6031,7 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
     document.addEventListener("focusin", settle);
     document.addEventListener("focusout", onFocusOut);
     return () => {
-      cancelAnimationFrame(raf); window.clearTimeout(settleTimer); window.clearTimeout(blurTimer);
+      cancelAnimationFrame(raf); window.clearTimeout(settleTimer); window.clearTimeout(blurTimer); window.clearTimeout(releaseTimer);
       viewport.removeEventListener("resize", settle); viewport.removeEventListener("scroll", schedule);
       document.removeEventListener("focusin", settle); document.removeEventListener("focusout", onFocusOut);
       unpin();

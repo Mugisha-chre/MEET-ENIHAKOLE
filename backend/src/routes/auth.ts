@@ -246,7 +246,7 @@ router.get("/me", optionalAuth, requireRegisteredAuth, requireAuth, async (req, 
 });
 
 
-router.patch("/profile", requireRegisteredAuth, requireAuth, async (req, res) => {
+router.patch("/profile", optionalAuth, requireRegisteredAuth, requireAuth, async (req, res) => {
   const parsed = profileSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Enter your first and last name." });
   const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
@@ -260,7 +260,7 @@ router.patch("/profile", requireRegisteredAuth, requireAuth, async (req, res) =>
   }
 });
 
-router.post("/profile-picture", requireRegisteredAuth, requireAuth, async (req, res) => {
+router.post("/profile-picture", optionalAuth, requireRegisteredAuth, requireAuth, async (req, res) => {
   const parsed = profilePictureSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Choose a valid JPG, PNG, or WebP profile photo." });
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
