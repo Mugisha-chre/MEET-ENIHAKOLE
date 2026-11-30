@@ -3,7 +3,6 @@
  * Table-based, inline-styled layout so it renders correctly in Gmail, Outlook and Apple Mail, and collapses
  * cleanly on phones (fluid 100% width card, large tappable code, no fixed pixel widths on small screens).
  */
-import { EMAIL_LOGO_BASE64, EMAIL_LOGO_CID } from "./emailLogo.js";
 
 const BRAND = "#8f2141";
 const BRAND_DARK = "#5e1f35";
@@ -27,7 +26,6 @@ export function appBaseUrl(): string {
 }
 
 function shell(opts: { preheader: string; title: string; bodyHtml: string }): string {
-  const logo = `<img src="cid:${EMAIL_LOGO_CID}" width="52" height="52" alt="MEET ENIHAKOLE" style="display:block;margin:0 auto 14px;border:0;border-radius:14px;width:52px;height:52px;"/>`;
   return `<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -49,7 +47,7 @@ function shell(opts: { preheader: string; title: string; bodyHtml: string }): st
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
     <tr><td style="height:6px;background:linear-gradient(90deg,${BRAND_DARK},${BRAND});border-radius:16px 16px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
     <tr><td class="card-pad" style="background:${CARD_BG};border:1px solid ${LINE};border-top:0;border-radius:0 0 16px 16px;padding:34px 32px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:${INK};">
-      <div style="text-align:center;">${logo}<div style="font-size:11px;font-weight:700;letter-spacing:.12em;color:${BRAND};text-transform:uppercase;white-space:nowrap;">MEET ENIHAKOLE</div></div>
+      <div style="text-align:center;"><div style="font-size:11px;font-weight:700;letter-spacing:.12em;color:${BRAND};text-transform:uppercase;white-space:nowrap;">MEET ENIHAKOLE</div></div>
       ${opts.bodyHtml}
     </td></tr>
     <tr><td style="padding:18px 8px 0;text-align:center;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:${MUTED};">
@@ -107,7 +105,7 @@ export async function sendEmail(to: string, message: { subject: string; html: st
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [to], subject: message.subject, html: message.html, text: message.text, attachments: message.html.includes(`cid:${EMAIL_LOGO_CID}`) ? [{ filename: "logo.png", content: EMAIL_LOGO_BASE64, content_type: "image/png", content_id: EMAIL_LOGO_CID }] : undefined }),
+    body: JSON.stringify({ from, to: [to], subject: message.subject, html: message.html, text: message.text }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {

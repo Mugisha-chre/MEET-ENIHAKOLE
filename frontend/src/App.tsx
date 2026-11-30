@@ -2367,12 +2367,12 @@ function useKeyboardInset(active: boolean) {
         if (!focused && viewport.height > baselineHeight - 40) baselineHeight = Math.max(viewport.height, window.innerHeight);
         root.style.setProperty("--kb-inset", visible ? `${Math.round(inset)}px` : "0px");
         root.classList.toggle("keyboard-visible", visible);
-        if (!visible) settleTimer = window.setTimeout(() => { root.style.setProperty("--kb-inset", "0px"); root.classList.remove("keyboard-visible"); baselineHeight = Math.max(viewport.height, window.innerHeight); }, 160);
+        if (!visible) settleTimer = window.setTimeout(() => { root.style.setProperty("--kb-inset", "0px"); root.classList.remove("keyboard-visible"); baselineHeight = Math.max(viewport.height, window.innerHeight); }, 60);
       });
     };
     update();
     viewport.addEventListener("resize", update, { passive: true });
-    const onFocusOut = () => { window.clearTimeout(settleTimer); settleTimer = window.setTimeout(update, 140); };
+    const onFocusOut = () => { window.clearTimeout(settleTimer); settleTimer = window.setTimeout(update, 30); };
     window.addEventListener("focusin", update);
     window.addEventListener("focusout", onFocusOut);
     return () => { window.cancelAnimationFrame(frame); window.clearTimeout(settleTimer); viewport.removeEventListener("resize", update); window.removeEventListener("focusin", update); window.removeEventListener("focusout", onFocusOut); root.style.removeProperty("--kb-inset"); root.classList.remove("keyboard-visible"); };
@@ -5987,7 +5987,7 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
     if (!viewport || !backdrop || !panel) return;
     let raf = 0; let settleTimer = 0; let blurTimer = 0; let lastTop = -1; let lastHeight = -1; let pinned = false;
     const isField = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.matches("input:not([type=file]):not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select, [contenteditable='true']");
-    let releaseTimer = 0;
+    let releaseTimer = 0; let fullHeight = window.innerHeight;
     const unpin = () => {
       window.clearTimeout(releaseTimer); releaseTimer = 0;
       if (!pinned) return;
@@ -6000,8 +6000,8 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
       if (!pinned) return;
       if (releaseTimer) return;
       backdrop.classList.add("modal-kb-release");
-      backdrop.style.setProperty("--vv-top", "0px"); backdrop.style.setProperty("--vv-h", `${Math.round(window.innerHeight)}px`);
-      releaseTimer = window.setTimeout(unpin, 260);
+      backdrop.style.setProperty("--vv-top", "0px"); backdrop.style.setProperty("--vv-h", `${Math.round(Math.max(window.innerHeight, fullHeight))}px`);
+      releaseTimer = window.setTimeout(unpin, 240);
     };
     const revealField = () => {
       const field = document.activeElement;
@@ -6016,8 +6016,10 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
       raf = 0;
       const focused = document.activeElement;
       const typing = window.innerWidth <= 720 && isField(focused) && panel.contains(focused);
-      const covered = window.innerHeight - viewport.height;
-      if (!typing || covered < 90 || viewport.scale > 1.02) { if (viewport.scale > 1.02) unpin(); else release(); return; }
+      if (!pinned) fullHeight = Math.max(window.innerHeight, viewport.height);
+      const covered = Math.max(window.innerHeight, fullHeight) - viewport.height;
+      const closing = pinned && lastHeight > 0 && viewport.height > lastHeight + 2; // keyboard is sliding away: glide down at once
+      if (!typing || covered < 90 || closing || viewport.scale > 1.02) { if (viewport.scale > 1.02) unpin(); else release(); return; }
       if (releaseTimer) { window.clearTimeout(releaseTimer); releaseTimer = 0; backdrop.classList.remove("modal-kb-release"); }
       const top = Math.round(viewport.offsetTop); const height = Math.round(viewport.height);
       if (!pinned) { pinned = true; backdrop.classList.add("modal-kb"); }
@@ -6026,7 +6028,7 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
     const settle = () => { schedule(); window.clearTimeout(settleTimer); settleTimer = window.setTimeout(() => { apply(); revealField(); }, 200); };
-    const onFocusOut = () => { window.clearTimeout(blurTimer); blurTimer = window.setTimeout(schedule, 180); };
+    const onFocusOut = () => { window.clearTimeout(blurTimer); blurTimer = window.setTimeout(schedule, 40); };
     viewport.addEventListener("resize", settle, { passive: true });
     viewport.addEventListener("scroll", schedule, { passive: true });
     document.addEventListener("focusin", settle);
@@ -6132,73 +6134,36 @@ function ToastHost() {
 }
 
 
-/** Friendly "please log in" guide card for visitors who are not signed in. Shows 10 seconds after the app opens (and 10 seconds after a logout),
- *  then comes back at random intervals until the person logs in. Close = remind me again later; "Don't show again" = quiet for this visit. */
-const LOGIN_REMINDER_TIPS = [
-  { title: "Log in to get started", text: "Sign in with your email or Google to host prayers, join with your name and keep your recordings and notes in one place.", hint: "Tap the blinking Login button" },
-  { title: "Your prayers are waiting", text: "Log in so your upcoming prayers, notes and profile are ready on every device you use.", hint: "Tap the blinking Login button" },
-  { title: "Stay connected with your community", text: "A free account lets you message other participants and be recognised by your name and photo.", hint: "Tap the blinking Login button" },
-  { title: "It only takes a moment", text: "Enter your email, type the 6-digit code we send you, and you are in. You stay signed in until you log out.", hint: "Tap the blinking Login button" },
-];
+/** Visitors who are not logged in get the login dialog (Google / email) on launch and again at random intervals until they log in. */
 function LoginReminder({ loggedIn, blocked, onLogin }: { loggedIn: boolean; blocked: boolean; onLogin: () => void }) {
-  const [visible, setVisible] = useState(false);
-  const [tip, setTip] = useState(() => Math.floor(Math.random() * LOGIN_REMINDER_TIPS.length));
   const timer = useRef(0);
   const quiet = useRef(false);
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
+  const onLoginRef = useRef(onLogin);
+  onLoginRef.current = onLogin;
+  const firstRun = useRef(true);
   const clear = () => { window.clearTimeout(timer.current); timer.current = 0; };
   const schedule = useCallback((delay: number) => {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       if (quiet.current) return;
       if (blockedRef.current || document.visibilityState !== "visible") { schedule(20_000); return; }
-      setTip((current) => (current + 1 + Math.floor(Math.random() * (LOGIN_REMINDER_TIPS.length - 1))) % LOGIN_REMINDER_TIPS.length);
-      setVisible(true);
+      // Not logged in: open the login dialog itself (Google / email). It can be closed to keep using the app, and returns after a while.
+      onLoginRef.current();
+      schedule(randomDelay());
     }, delay);
   }, []);
   const randomDelay = () => 120_000 + Math.floor(Math.random() * 180_000); // 2 to 5 minutes
 
   // Logged out (app launch or after logout): first reminder after 10 seconds. Logged in: nothing at all.
   useEffect(() => {
-    clear(); setVisible(false);
+    clear();
     if (loggedIn) { quiet.current = false; return; }
     quiet.current = false;
-    schedule(10_000);
+    const launch = firstRun.current; firstRun.current = false;
+    schedule(launch ? 600 : 10_000);
     return clear;
   }, [loggedIn, schedule]);
-
-  // Opening the login box, a prayer room or another dialog hides the card; it returns randomly later.
-  useEffect(() => {
-    if (!blocked || !visible) return;
-    setVisible(false);
-    if (!quiet.current) schedule(randomDelay());
-  }, [blocked, visible, schedule]);
-
-  // Make the real Login buttons blink while the guide is on screen.
-  useEffect(() => {
-    document.body.classList.toggle("login-reminder-on", visible);
-    return () => document.body.classList.remove("login-reminder-on");
-  }, [visible]);
-
-  if (!visible || loggedIn) return null;
-  const item = LOGIN_REMINDER_TIPS[tip];
-  const later = () => { setVisible(false); schedule(randomDelay()); };
-  const never = () => { setVisible(false); quiet.current = true; clear(); };
-  const login = () => { setVisible(false); schedule(randomDelay()); onLogin(); };
-  return (
-    <div className="login-reminder" role="dialog" aria-label="Login reminder">
-      <div className="login-reminder-top">
-        <span className="login-reminder-icon" aria-hidden="true"><HeartHandshake size={20}/></span>
-        <span className="login-reminder-who"><b>MEET ENIHAKOLE</b><small>Login guide</small></span>
-        <span className="login-reminder-step">Tip {tip + 1} of {LOGIN_REMINDER_TIPS.length}</span>
-        <button type="button" className="login-reminder-close" onClick={later} aria-label="Close reminder"><X size={16}/></button>
-      </div>
-      <div className="login-reminder-bars" aria-hidden="true">{LOGIN_REMINDER_TIPS.map((_, index) => <i key={index} className={index <= tip ? "on" : ""}/>)}</div>
-      <h3>{item.title}</h3>
-      <p>{item.text}</p>
-      <button type="button" className="login-reminder-hint" onClick={login}><span className="login-reminder-dot" aria-hidden="true"/><span>{item.hint}</span><LogIn size={15}/></button>
-      <button type="button" className="login-reminder-never" onClick={never}>Don't show again</button>
-    </div>
-  );
+  return null;
 }

@@ -4298,7 +4298,7 @@ input:-webkit-autofill, textarea:-webkit-autofill, select:-webkit-autofill { -we
 :root[data-theme="light"] .conference-fullscreen-target[data-theme="light"] .chat-seen-avatar { border-color: #fffdfa; }
 
 /* The message panels end above the on-screen keyboard, so the message box is never hidden. */
-.messages-modal-backdrop { box-sizing: border-box; padding-bottom: var(--kb-inset, 0px); transition: padding-bottom .12s ease-out; }
+.messages-modal-backdrop { box-sizing: border-box; padding-bottom: var(--kb-inset, 0px); transition: padding-bottom .22s cubic-bezier(.22,1,.36,1); }
 .is-fullscreen .messages-modal-backdrop, .is-pseudo-fullscreen .messages-modal-backdrop { padding-bottom: calc(var(--fs-gap) + var(--kb-inset, 0px)) !important; }
 
 /* ==========================================================================
@@ -4445,6 +4445,7 @@ html.keyboard-visible .messages-modal-backdrop { transition: none !important; }
 html.keyboard-visible .messages-modal,
 html.keyboard-visible .messages-composer { transform: none !important; backface-visibility: visible !important; }
 html.keyboard-visible .messages-modal { max-height: calc(100% - var(--kb-inset, 0px)); }
+.messages-modal { transition: max-height .22s cubic-bezier(.22,1,.36,1); }
 html.keyboard-visible .messages-modal-body,
 html.keyboard-visible .people-directory-body,
 html.keyboard-visible .private-chat-body { overscroll-behavior: contain; }
@@ -4649,7 +4650,7 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
    transitions, no padding changes, so nothing can shake while typing. */
 .modal-backdrop.modal-kb { position: fixed; inset: auto; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto; height: var(--vv-h, 100dvh); padding: 0 !important; align-items: flex-end; overflow: hidden; -webkit-backdrop-filter: none; backdrop-filter: none; transition: none; }
 /* Keep the entry animations untouched while pinned/unpinned: switching animation to none and back replays them, which made sheets vanish and reappear when the keyboard closed. */
-.modal-backdrop.modal-kb.modal-kb-release { transition: height .24s cubic-bezier(.22,1,.36,1), top .24s cubic-bezier(.22,1,.36,1); }
+.modal-backdrop.modal-kb.modal-kb-release { transition: height .2s cubic-bezier(.22,1,.36,1), top .2s cubic-bezier(.22,1,.36,1); will-change: height, top; }
 .modal-backdrop.modal-kb .modal-panel { max-height: calc(var(--vv-h, 100dvh) - 8px); padding-bottom: 0; }
 .modal-panel, .modal-backdrop { -webkit-tap-highlight-color: transparent; }
 .modal-panel input, .modal-panel textarea, .modal-panel select { touch-action: manipulation; scroll-margin: 0; }
@@ -4658,38 +4659,3 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
 .messages-modal-backdrop { transition: padding-bottom .24s cubic-bezier(.22,1,.36,1); }
 .messages-modal { transition: max-height .24s cubic-bezier(.22,1,.36,1); }
 html.keyboard-visible .messages-modal-backdrop, html.keyboard-visible .messages-modal { transition: none !important; }
-
-/* ===== Login reminder guide (visitors who are not logged in) ===== */
-.login-reminder { position: fixed; z-index: 140; top: 68px; right: 18px; box-sizing: border-box; width: min(360px, calc(100vw - 24px)); padding: 14px 16px 12px; border: 1px solid var(--line-strong); border-radius: 18px; color: var(--text); background: linear-gradient(155deg, var(--bg-soft), var(--bg-elevated)); box-shadow: 0 22px 60px rgba(0,0,0,.45); animation: login-reminder-in .32s cubic-bezier(.22,1,.36,1) both; }
-@keyframes login-reminder-in { from { opacity: 0; transform: translateY(-10px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
-.login-reminder-top { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.login-reminder-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; color: #fff; background: linear-gradient(135deg, var(--burgundy), var(--burgundy-bright)); }
-.login-reminder-who { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.2; }
-.login-reminder-who b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.login-reminder-who small { font-size: 11px; font-weight: 700; color: var(--gold); }
-.login-reminder-step { flex: none; padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--gold); background: var(--gold-soft); border: 1px solid rgba(221,189,131,.3); }
-.login-reminder-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; color: var(--muted); background: transparent; cursor: pointer; }
-.login-reminder-close:hover { color: var(--text); background: var(--line); }
-.login-reminder-bars { display: flex; gap: 6px; margin: 12px 0 12px; }
-.login-reminder-bars i { flex: 1; height: 3px; border-radius: 3px; background: var(--line-strong); }
-.login-reminder-bars i.on { background: var(--burgundy-bright); }
-.login-reminder h3 { margin: 0 0 5px; font-size: 17px; line-height: 1.25; }
-.login-reminder p { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--muted); }
-.login-reminder-hint { display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box; padding: 11px 13px; border: 1.5px dashed rgba(169,43,78,.6); border-radius: 12px; font: inherit; font-size: 13px; font-weight: 700; text-align: left; color: var(--text); background: rgba(143,33,65,.12); cursor: pointer; }
-.login-reminder-hint > span:nth-child(2) { flex: 1; min-width: 0; }
-.login-reminder-hint svg { flex: none; color: var(--burgundy-bright); }
-.login-reminder-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--burgundy-bright); animation: login-reminder-blink 1.1s ease-in-out infinite; }
-.login-reminder-never { display: block; margin: 9px auto 0; padding: 4px 8px; border: 0; font: inherit; font-size: 12px; color: var(--quiet); background: transparent; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.login-reminder-never:hover { color: var(--text); }
-@keyframes login-reminder-blink { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
-@keyframes login-reminder-button-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(169,43,78,.0); } 50% { box-shadow: 0 0 0 5px rgba(169,43,78,.4); } }
-body.login-reminder-on .header-login-btn, body.login-reminder-on .sidebar-signin-button { animation: login-reminder-button-glow 1.1s ease-in-out infinite; }
-:root[data-theme="light"] .login-reminder { background: linear-gradient(155deg, #fffdfa, #f8eff0); box-shadow: 0 22px 60px rgba(91,42,57,.22); }
-:root[data-theme="light"] .login-reminder-who small, :root[data-theme="light"] .login-reminder-step { color: #7a5a1f; }
-:root[data-theme="light"] .login-reminder-step { background: #f7ecd6; }
-@media (max-width: 720px) {
-  .login-reminder { top: calc(env(safe-area-inset-top, 0px) + 62px); right: 12px; left: 12px; width: auto; max-width: 440px; margin: 0 auto; padding: 12px 14px 10px; }
-  .login-reminder h3 { font-size: 16px; }
-}
-@media (max-width: 360px) { .login-reminder-step { display: none; } }
-@media (prefers-reduced-motion: reduce) { .login-reminder, .login-reminder-dot, body.login-reminder-on .header-login-btn, body.login-reminder-on .sidebar-signin-button { animation: none; } }
