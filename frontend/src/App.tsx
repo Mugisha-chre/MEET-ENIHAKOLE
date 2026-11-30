@@ -524,6 +524,131 @@ function FullScreenTextEntry() {
   );
 }
 
+
+type RoomChatComposerProps = {
+  placeholder: string;
+  label: string;
+  disabled?: boolean;
+  onSend: (message: string) => Promise<boolean>;
+};
+
+/**
+ * Room messages use a dedicated full-screen editor, matching the other mobile text-entry flows.
+ * Draft keystrokes stay inside this memoized component so the conference tree is not rerendered.
+ */
+const RoomChatComposer = memo(function RoomChatComposer({ placeholder, label, disabled = false, onSend }: RoomChatComposerProps) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const viewportBaseline = useRef(0);
+  useVisualViewportScreen(open);
+
+  useEffect(() => {
+    if (!open) return;
+    const viewport = window.visualViewport;
+    viewportBaseline.current = Math.max(window.innerHeight, viewport?.height || 0);
+    document.body.classList.add('text-entry-open');
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 90);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.body.classList.remove('text-entry-open');
+    };
+  }, [open]);
+
+  const dismissKeyboard = useCallback(() => {
+    inputRef.current?.blur();
+    const visibleViewport = window.visualViewport;
+    if (!visibleViewport) return new Promise<void>((resolve) => window.setTimeout(resolve, 220));
+    const viewport: VisualViewport = visibleViewport;
+
+    const baseline = viewportBaseline.current || Math.max(window.innerHeight, viewport.height);
+    return new Promise<void>((resolve) => {
+      let finished = false;
+      let stableTimer = 0;
+      const fallbackTimer = window.setTimeout(finish, 1000);
+      const cleanup = () => {
+        window.clearTimeout(fallbackTimer);
+        window.clearTimeout(stableTimer);
+        viewport.removeEventListener('resize', check);
+        window.removeEventListener('resize', check);
+      };
+      function finish() {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        // Let the final viewport/compositor frame paint before removing the opaque editor surface.
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      }
+      function check() {
+        if (viewport.height >= baseline - 72) {
+          if (!stableTimer) stableTimer = window.setTimeout(finish, 180);
+        } else {
+          window.clearTimeout(stableTimer);
+          stableTimer = 0;
+        }
+      }
+      viewport.addEventListener('resize', check, { passive: true });
+      window.addEventListener('resize', check, { passive: true });
+      check();
+    });
+  }, []);
+
+  const closeEditor = useCallback(async () => {
+    await dismissKeyboard();
+    setOpen(false);
+  }, [dismissKeyboard]);
+
+  const submit = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const message = draft.trim();
+    if (!message || disabled || sending) return;
+    setSending(true);
+    const keyboardClosed = dismissKeyboard();
+    let sent = false;
+    try {
+      sent = await onSend(message);
+    } catch {
+      sent = false;
+    } finally {
+      await keyboardClosed;
+      setSending(false);
+      if (sent) {
+        setDraft('');
+        setOpen(false);
+      }
+    }
+  }, [draft, disabled, sending, dismissKeyboard, onSend]);
+
+  return <>
+    <div className="messages-composer">
+      <button type="button" className="messages-composer-trigger" onClick={() => setOpen(true)} disabled={disabled} aria-label={placeholder}>
+        <span>{placeholder}</span><i aria-hidden="true"><PenLine size={17}/></i>
+      </button>
+    </div>
+    {open && createPortal(
+      <section className="text-entry-screen room-chat-entry-screen" role="dialog" aria-modal="true" aria-label={label}>
+        <header className="text-entry-header"><button type="button" onClick={() => void closeEditor()} aria-label="Back to conversation"><ArrowLeft size={25}/></button><h1>{label}</h1></header>
+        <form className="text-entry-form room-chat-entry-form" onSubmit={(event) => void submit(event)}>
+          <div className="text-entry-content">
+            <label className="text-entry-field room-chat-entry-field">
+              <span>Your message</span>
+              <textarea ref={inputRef} value={draft} onChange={(event) => setDraft(event.target.value.slice(0, 2000))} rows={6} maxLength={2000} placeholder="Write your message…" autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="enter" aria-label="Your message" />
+            </label>
+            <div className="text-entry-count">{draft.length}/2000</div>
+          </div>
+          <footer className="text-entry-footer room-chat-entry-footer">
+            <button type="submit" className="button button-primary button-full" disabled={!draft.trim() || disabled || sending}>
+              {sending ? <><LoaderCircle size={18} className="spin"/> Sending…</> : <><Send size={18}/> Send message</>}
+            </button>
+          </footer>
+        </form>
+      </section>,
+      document.fullscreenElement ?? document.querySelector<HTMLElement>(".conference-fullscreen-target.is-pseudo-fullscreen") ?? document.body,
+    )}
+  </>;
+});
+
 export default function App() {
   const [user, setUser] = useState<User | null>(() => getRegisteredAuthToken() ? (readCache<User>("user")?.value ?? null) : null);
   const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
@@ -2540,7 +2665,8 @@ function useKeyboardInset(active: boolean) {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(settleTimer);
       frame = window.requestAnimationFrame(() => {
-        const focused = document.activeElement instanceof HTMLElement && document.activeElement.matches("input,textarea,[contenteditable='true'],[contenteditable='plaintext-only']");
+        const fullScreenEditorActive = document.body.classList.contains("text-entry-open");
+        const focused = !fullScreenEditorActive && document.activeElement instanceof HTMLElement && document.activeElement.matches("input,textarea,[contenteditable='true'],[contenteditable='plaintext-only']");
         const viewportLoss = Math.max(0, baselineHeight - viewport.height - viewport.offsetTop);
         const layoutLoss = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
         const inset = Math.max(viewportLoss, layoutLoss);
@@ -2558,45 +2684,6 @@ function useKeyboardInset(active: boolean) {
     window.addEventListener("focusout", onFocusOut);
     return () => { window.cancelAnimationFrame(frame); window.clearTimeout(settleTimer); viewport.removeEventListener("resize", update); window.removeEventListener("focusin", update); window.removeEventListener("focusout", onFocusOut); root.style.removeProperty("--kb-inset"); root.classList.remove("keyboard-visible"); };
   }, [active]);
-}
-
-/** Message box for chats. It is a plain-text editable area rather than an <input>, so phones do not draw their password / card / address
- *  autofill bar above the keyboard (that bar covered the field). Enter sends; Shift+Enter adds a line on desktop. */
-function ChatField({ placeholder, label, maxLength = 2000 }: { placeholder: string; label: string; maxLength?: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const shiftRef = useRef(false);
-  const clampContent = () => {
-    const el = ref.current;
-    if (!el) return;
-    const text = el.textContent || "";
-    if (text.length <= maxLength) return;
-    el.textContent = text.slice(0, maxLength);
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    range.collapse(false);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  };
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const onBeforeInput = (event: InputEvent) => {
-      if (event.inputType !== "insertParagraph" && event.inputType !== "insertLineBreak") return;
-      if (shiftRef.current && window.matchMedia("(hover: hover)").matches) return;
-      event.preventDefault();
-      clampContent();
-      el.closest("form")?.requestSubmit();
-    };
-    el.addEventListener("beforeinput", onBeforeInput as EventListener);
-    return () => el.removeEventListener("beforeinput", onBeforeInput as EventListener);
-  }, [maxLength]);
-  return <div ref={ref} className="chat-field" role="textbox" aria-multiline="true" aria-label={label} data-placeholder={placeholder} contentEditable suppressContentEditableWarning enterKeyHint="send" inputMode="text" autoCapitalize="sentences" spellCheck
-    onInput={clampContent}
-    onKeyDown={(event) => { shiftRef.current = event.shiftKey; }}
-    onKeyUp={() => { shiftRef.current = false; }}
-    onPaste={(event) => { event.preventDefault(); const text = event.clipboardData.getData("text/plain"); if (text) document.execCommand("insertText", false, text); }}
-    onFocus={() => { /* Native visual-viewport resizing handles the keyboard without forcing a scroll or React update. */ }}/>
 }
 
 /** "Seen by" row under your message: up to four small avatars, then +N for everyone else. */
@@ -4044,8 +4131,8 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
   const messageToastTimer = useRef(0);
   const fullScreenRef = useRef<HTMLDivElement>(null);
   const autoFullscreenDone = useRef(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-  const privateChatEndRef = useRef<HTMLDivElement>(null);
+  const chatBodyRef = useRef<HTMLDivElement>(null);
+  const privateChatBodyRef = useRef<HTMLDivElement>(null);
   const notesEditorRef = useRef<HTMLDivElement>(null);
   const notesDirtyRef = useRef(false);
   const notesSavingRef = useRef(false);
@@ -4178,7 +4265,10 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
 
   // Opening a private chat (from the notice, the people list or recent chats) clears that person's notice.
   useEffect(() => { if (directContact) setPrivateNotices((current) => current.some((item) => item.userId === directContact.userId) ? current.filter((item) => item.userId !== directContact.userId) : current); }, [directContact]);
-  useEffect(() => { privateChatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [privateMessages.length, directContact]);
+  useLayoutEffect(() => {
+    const body = privateChatBodyRef.current;
+    if (body) body.scrollTop = body.scrollHeight;
+  }, [privateMessages.length, directContact]);
 
   // Register the logged-in account even when an existing stored LiveKit token is reused after a refresh.
   // A blocked account is disconnected again if it tries to reconnect with a still-valid token.
@@ -4494,7 +4584,10 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     return () => document.removeEventListener("fullscreenchange", onFullscreen);
   }, []);
 
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [chatMessages.length, messagesOpen]);
+  useLayoutEffect(() => {
+    const body = chatBodyRef.current;
+    if (body && messagesOpen) body.scrollTop = body.scrollHeight;
+  }, [chatMessages.length, messagesOpen]);
   useKeyboardInset(messagesOpen || Boolean(directContact) || notesOpen);
 
   // "Seen by": while the room messages are open, tell everyone how far we have read. Others see our avatar under their last message we saw.
@@ -4777,23 +4870,19 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     setMessagesOpen(false);
     setNotesOpen(false);
   }
-  async function sendPrivateMessage(event: FormEvent) {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const editor = form.querySelector<HTMLElement>(".chat-field");
-    const message = (editor?.textContent || "").trim();
+  const sendPrivateMessageText = useCallback(async (message: string): Promise<boolean> => {
+    const cleaned = message.trim();
     const contact = directContactRef.current;
-    if (!message || !contact || privateSending) return;
+    if (!cleaned || !contact || privateSending) return false;
     setPrivateSending(true);
     try {
-      const result = await api.sendPrivateMessage(meeting.slug, contact.userId, message);
+      const result = await api.sendPrivateMessage(meeting.slug, contact.userId, cleaned);
       const saved = result.message;
       setPrivateMessages((current) => current.some((item) => item.id === saved.id) ? current : [...current, saved].slice(-200));
       setRecentConversations((current) => [
         { userId: saved.recipientUserId, name: saved.recipientName || contact.name, picture: contact.picture, lastMessage: saved.message, createdAt: saved.createdAt },
         ...current.filter((item) => item.userId !== saved.recipientUserId),
       ].slice(0, 30));
-      if (editor) editor.textContent = "";
       try {
         const recipientIdentities = saved.recipientIdentities?.length ? saved.recipientIdentities : saved.recipientIdentity ? [saved.recipientIdentity] : [];
         if (saved.recipientOnline && room.state === ConnectionState.Connected && recipientIdentities.length > 0) {
@@ -4805,10 +4894,12 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
       } catch {
         window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your message was saved. The recipient can read it when they return to the meeting." } }));
       }
+      return true;
     } catch (cause) {
       window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: cause instanceof Error ? cause.message : "Could not send this private message." } }));
+      return false;
     } finally { setPrivateSending(false); }
-  }
+  }, [meeting.slug, privateSending, room, localParticipant]);
   async function refreshRecordingStatus() {
     try {
       const result = await api.recordingStatus(meeting.slug, localIdentity);
@@ -5214,15 +5305,17 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     pushReaction(id, emoji, localParticipant.name || "You");
     await broadcast({ kind: "reaction", emoji, id });
   }
-  async function sendMessage(event: FormEvent) {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const editor = form.querySelector<HTMLElement>(".chat-field");
-    const message = (editor?.textContent || "").trim();
-    if (!message || isSending) return;
-    try { await send(message); if (editor) editor.textContent = ""; }
-    catch { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Could not send that message. Please retry." } })); }
-  }
+  const sendRoomMessageText = useCallback(async (message: string): Promise<boolean> => {
+    const cleaned = message.trim();
+    if (!cleaned || isSending) return false;
+    try {
+      await send(cleaned);
+      return true;
+    } catch {
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Could not send that message. Please retry." } }));
+      return false;
+    }
+  }, [send, isSending]);
   async function toggleFullscreen(silent = false, enterOnly = false) {
     // Background taps may only ENTER fullscreen; leaving is reserved for the fullscreen button (or Esc).
     if (enterOnly && (document.fullscreenElement || pseudoFullRef.current || pseudoFull)) return;
@@ -5550,14 +5643,14 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     />}
     {RECORDING_UI_ENABLED && recordingState?.status === "consent_pending" && recordingState.myDecision === "pending" && <div className="recording-consent-backdrop" role="presentation"><section className="recording-consent-modal" role="dialog" aria-modal="true" aria-labelledby="recording-consent-title"><span className="recording-consent-icon"><AudioLines size={24}/></span><p className="section-overline">MEETING AUDIO RECORDING REQUEST</p><h2 id="recording-consent-title">The host would like to record</h2><p>The recording captures synchronized audio from the connected participants. No camera video is recorded. Your choice is saved with the meeting record. You can decline; recording will not begin unless everyone currently connected accepts.</p><div className="recording-consent-list">{recordingState.consents.map((item) => <span key={item.identity}><b>{item.displayName}</b><small>{item.decision === "accepted" ? "Accepted" : item.decision === "declined" ? "Declined" : "Awaiting response"}</small></span>)}</div><div className="recording-consent-actions"><button type="button" className="button button-soft" disabled={recordingConsentBusy} onClick={() => void respondToRecordingConsent(false)}>Decline</button><button type="button" className="button button-primary" disabled={recordingConsentBusy} onClick={() => void respondToRecordingConsent(true)}>{recordingConsentBusy ? "Saving…" : "I consent"}</button></div></section></div>}
     {notesOpen && <div className="messages-modal-backdrop meeting-notes-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNotesOpen(false); }}><section className="messages-modal meeting-notes-modal" role="dialog" aria-modal="true" aria-label="Collaborative meeting notes"><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setNotesOpen(false)} aria-label="Back to call"><ArrowLeft size={18}/></button><div className="meeting-panel-heading"><b>Meeting notes</b><small>{meeting.title}</small></div><button className="room-icon-button" onClick={() => setNotesOpen(false)} aria-label="Close notes"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab" onClick={() => { setNotesOpen(false); setMessagesOpen(true); }}>Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setNotesOpen(false); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab" onClick={() => { setNotesOpen(false); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page">Notes</button></nav><div className="meeting-notes-body"><div className="meeting-notes-scroll-content"><label className="meeting-notes-title-label">Note title<input value={notesTitle} onChange={(event) => updateMeetingNotesTitle(event.target.value)} onBlur={() => { if (notesDirtyRef.current && !notesConflict) void saveMeetingNotes(); }} maxLength={120} aria-label="Meeting notes title"/></label><div className="meeting-notes-toolbar" role="toolbar" aria-label="Note formatting"><button type="button" title="Bold" aria-label="Bold" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("bold")}><Bold size={16}/></button><button type="button" title="Italic" aria-label="Italic" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("italic")}><Italic size={16}/></button><button type="button" title="Underline" aria-label="Underline" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("underline")}><Underline size={16}/></button><button type="button" title="Heading 1" aria-label="Heading 1" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("formatBlock", "<h1>")}><Heading1 size={16}/></button><button type="button" title="Heading 2" aria-label="Heading 2" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("formatBlock", "<h2>")}><Heading2 size={16}/></button><button type="button" title="Bulleted list" aria-label="Bulleted list" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("insertUnorderedList")}><List size={16}/></button><button type="button" title="Numbered list" aria-label="Numbered list" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("insertOrderedList")}><ListOrdered size={16}/></button><button type="button" title="Indent" aria-label="Indent" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("indent")}><IndentIncrease size={16}/></button><button type="button" title="Outdent" aria-label="Outdent" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("outdent")}><IndentDecrease size={16}/></button></div>{notesLoading ? <div className="meeting-notes-loading"><LoaderCircle size={22} className="spin"/> Loading notes…</div> : <div ref={notesEditorRef} className="meeting-notes-editor" contentEditable suppressContentEditableWarning role="textbox" aria-label="Collaborative meeting notes editor" aria-multiline="true" data-placeholder="Capture decisions, action items, and key points together…" onInput={(event) => updateMeetingNotes(event.currentTarget.innerHTML)} onBlur={() => { if (notesDirtyRef.current && !notesConflict) void saveMeetingNotes(); }}></div>}{notesError && <div className="meeting-notes-error" role="alert">{notesError}{notesConflict && <div className="meeting-notes-conflict-actions"><button type="button" onClick={() => void loadMeetingNotes(true)}>Load latest</button><button type="button" onClick={() => void saveMeetingNotes(true)}>Keep my version</button></div>}</div>}</div><div className="meeting-notes-footer"><span className="meeting-notes-save-state">{notesSaving ? "Saving…" : notesDirty ? "Unsaved changes" : notesUpdatedBy ? `Saved · ${notesUpdatedBy}` : "Saved for meeting participants"}</span><button type="button" className="button button-soft button-small" onClick={exportNotesPdf}><Download size={15}/> Export PDF</button><button type="button" className="button button-primary button-small" onClick={() => void saveMeetingNotes(notesConflict)} disabled={!notesDirty || notesSaving}><Check size={15}/> Save now</button></div></div></section></div>}
-    {messagesOpen && <div className="messages-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMessagesOpen(false); }}><section className="messages-modal" role="dialog" aria-modal="true" aria-label="Meeting messages"><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setMessagesOpen(false)} aria-label="Back to call"><ArrowLeft size={18}/></button><div className="meeting-panel-heading"><b>Meeting messages</b><small>Chat with everyone in this room</small></div><button className="room-icon-button" onClick={() => setMessagesOpen(false)} aria-label="Close messages"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page">Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setNotesOpen(true); }}>Notes</button></nav><div className="messages-modal-body">{chatMessages.length === 0 ? <div className="messages-empty"><MessageCircle size={25}/><b>No messages yet</b><span>Send a note to everyone in this {kindOf(meeting)}.</span></div> : chatMessages.map((message, index) => {
+    {messagesOpen && <div className="messages-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMessagesOpen(false); }}><section className="messages-modal" role="dialog" aria-modal="true" aria-label="Meeting messages"><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setMessagesOpen(false)} aria-label="Back to call"><ArrowLeft size={18}/></button><div className="meeting-panel-heading"><b>Meeting messages</b><small>Chat with everyone in this room</small></div><button className="room-icon-button" onClick={() => setMessagesOpen(false)} aria-label="Close messages"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page">Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setNotesOpen(true); }}>Notes</button></nav><div className="messages-modal-body" ref={chatBodyRef}>{chatMessages.length === 0 ? <div className="messages-empty"><MessageCircle size={25}/><b>No messages yet</b><span>Send a note to everyone in this {kindOf(meeting)}.</span></div> : chatMessages.map((message, index) => {
           const own = message.from?.identity === localIdentity;
           const senderName = message.from?.name || (own ? "You" : "Choir guest");
           const prevSender = chatMessages[index - 1]?.from?.identity;
           const showAvatar = index === 0 || prevSender !== message.from?.identity;
           const seenPeople = own ? groupSeenByIndex.get(index) : undefined;
           return <Fragment key={`${message.timestamp}-${index}`}><div className={`chat-row ${own ? "chat-row-own" : ""} ${showAvatar ? "chat-row-first" : ""}`}>{showAvatar ? <ProfilePhoto src={message.from ? participantPicture(message.from.metadata, message.from.identity) : ""} name={message.from ? participantName(message.from) || senderName : senderName} size={96} className="chat-avatar"/> : <span className="chat-avatar-spacer" aria-hidden="true"/>}<article className={`chat-message ${own ? "chat-message-own" : ""}`}><span className="chat-message-author">{senderName}</span><p>{message.message}</p><time>{new Date(message.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time></article></div>{seenPeople && <SeenStrip people={seenPeople}/>}</Fragment>;
-        })}<div ref={chatEndRef}/></div><form className="messages-composer" onSubmit={sendMessage}><ChatField placeholder="Write a message…" label="Message"/><button className="button button-primary" type="submit" disabled={isSending} aria-label="Send message"><Send size={17}/></button></form></section></div>}
+        })}</div><RoomChatComposer placeholder="Write a message…" label="Message" disabled={isSending} onSend={sendRoomMessageText}/></section></div>}
     {peopleOpen && <div className="messages-modal-backdrop people-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPeopleOpen(false); }}><section className="messages-modal people-modal" role="dialog" aria-modal="true" aria-label="People and private chats"><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setPeopleOpen(false)} aria-label="Back to call"><ArrowLeft size={18}/></button><div className="meeting-panel-heading"><b>{peopleViewTab === "people" ? "People" : "Private chats"}</b><small>{peopleViewTab === "people" ? `${participants.length} currently online · presence updates live` : `${recentConversations.length} saved conversations`}</small></div><button className="room-icon-button" onClick={() => setPeopleOpen(false)} aria-label="Close people"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className={`meeting-panel-tab ${peopleViewTab === "people" ? "meeting-panel-tab-active" : ""}`} aria-current={peopleViewTab === "people" ? "page" : undefined} onClick={() => setPeopleViewTab("people")}>People</button><button type="button" className={`meeting-panel-tab ${peopleViewTab === "private" ? "meeting-panel-tab-active" : ""}`} aria-current={peopleViewTab === "private" ? "page" : undefined} onClick={() => setPeopleViewTab("private")}>Private chats</button><button type="button" className="meeting-panel-tab" onClick={() => { setPeopleOpen(false); setMessagesOpen(true); }}>Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setPeopleOpen(false); setNotesOpen(true); }}>Notes</button></nav><div className="people-directory-body">{peopleViewTab === "people" ? <><div className="people-online-heading"><span><span className="people-online-dot"/> Online now</span><b>{participants.length}</b></div>{[...participants].sort((a, b) => getParticipantRole(a) === getParticipantRole(b) ? participantName(a).localeCompare(participantName(b)) : getParticipantRole(a) === "host" ? -1 : 1).map((person) => {
       const isSelf = person.identity === localIdentity;
       const micMuted = person.getTrackPublication(Track.Source.Microphone)?.isMuted ?? true;
@@ -5616,11 +5709,11 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
       const targetName = participantName(target) || "this participant";
       return <ConfirmPrompt icon={<MicOff size={26}/>} title="Mute microphone?" message={`${targetName}'s microphone will be turned off. They can turn it back on, or you can send a request.`} confirmLabel="Yes, mute" cancelLabel="Cancel" onCancel={() => setMicConfirmId(null)} onConfirm={() => { setMicConfirmId(null); void moderateParticipant(target, "mute-mic"); }}/>;
     })()}
-    {directContact && <div className="messages-modal-backdrop private-chat-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDirectContact(null); }}><section className="messages-modal private-chat-modal" role="dialog" aria-modal="true" aria-label={`Private conversation with ${directContact.name}`}><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setDirectContact(null)} aria-label="Back to call"><ArrowLeft size={18}/></button><ProfilePhoto src={directContact.picture} name={directContact.name} size={64} className="private-chat-avatar"/><div className="meeting-panel-heading"><b>{directContact.name}</b><small>Private one-to-one conversation</small></div><button className="room-icon-button" onClick={() => setDirectContact(null)} aria-label="Close private messages"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab" onClick={() => { setDirectContact(null); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page" onClick={() => { setDirectContact(null); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab" onClick={() => { setDirectContact(null); setMessagesOpen(true); }}>Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setDirectContact(null); setNotesOpen(true); }}>Notes</button></nav><div className="messages-modal-body private-chat-body">{privateLoading ? <div className="messages-empty"><LoaderCircle size={23} className="spin"/><span>Loading private conversation…</span></div> : privateMessages.length === 0 ? <div className="messages-empty"><MessageCircle size={25}/><b>No private messages yet</b><span>Only you and {directContact.name} can see this conversation.</span></div> : privateMessages.map((message, index) => {
+    {directContact && <div className="messages-modal-backdrop private-chat-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDirectContact(null); }}><section className="messages-modal private-chat-modal" role="dialog" aria-modal="true" aria-label={`Private conversation with ${directContact.name}`}><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setDirectContact(null)} aria-label="Back to call"><ArrowLeft size={18}/></button><ProfilePhoto src={directContact.picture} name={directContact.name} size={64} className="private-chat-avatar"/><div className="meeting-panel-heading"><b>{directContact.name}</b><small>Private one-to-one conversation</small></div><button className="room-icon-button" onClick={() => setDirectContact(null)} aria-label="Close private messages"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab" onClick={() => { setDirectContact(null); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page" onClick={() => { setDirectContact(null); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab" onClick={() => { setDirectContact(null); setMessagesOpen(true); }}>Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setDirectContact(null); setNotesOpen(true); }}>Notes</button></nav><div className="messages-modal-body private-chat-body" ref={privateChatBodyRef}>{privateLoading ? <div className="messages-empty"><LoaderCircle size={23} className="spin"/><span>Loading private conversation…</span></div> : privateMessages.length === 0 ? <div className="messages-empty"><MessageCircle size={25}/><b>No private messages yet</b><span>Only you and {directContact.name} can see this conversation.</span></div> : privateMessages.map((message, index) => {
           const own = message.senderUserId === localUserId;
           const showAvatar = index === 0 || privateMessages[index - 1]?.senderUserId !== message.senderUserId;
           return <Fragment key={message.id}><div className={`chat-row ${own ? "chat-row-own" : ""} ${showAvatar ? "chat-row-first" : ""}`}>{showAvatar ? <ProfilePhoto src={own ? participantPicture(room.localParticipant.metadata, localIdentity) : directContact.picture} name={own ? participantName(room.localParticipant) || "You" : message.senderName || directContact.name} size={96} className="chat-avatar"/> : <span className="chat-avatar-spacer" aria-hidden="true"/>}<article className={`chat-message ${own ? "chat-message-own" : ""}`}><span className="chat-message-author">{own ? "You" : message.senderName}</span><p>{message.message}</p><time>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time></article></div>{index === privateSeenIndex && <SeenStrip single people={[{ key: directContact.userId, name: directContact.name, picture: directContact.picture }]}/>}</Fragment>;
-        })}<div ref={privateChatEndRef}/></div><form className="messages-composer" onSubmit={sendPrivateMessage}><ChatField placeholder={`Message ${directContact.name} privately…`} label="Private message"/><button className="button button-primary" type="submit" disabled={privateSending || privateLoading} aria-label="Send private message">{privateSending ? <LoaderCircle size={17} className="spin"/> : <Send size={17}/>}</button></form></section></div>}
+        })}</div><RoomChatComposer placeholder={`Message ${directContact.name} privately…`} label="Private message" disabled={privateSending || privateLoading} onSend={sendPrivateMessageText}/></section></div>}
     {role === "host" && <span className="room-host-sr" aria-hidden="true">{meeting.ownerName} is hosting</span>}
   </div>;
 }
