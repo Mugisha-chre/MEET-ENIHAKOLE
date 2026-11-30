@@ -37,19 +37,16 @@ const emailCodeVerifyLimiter = rateLimit({
 const googleSchema = z.object({ credential: z.string().min(20).max(4096) });
 
 const profileSchema = z.object({
-  firstName: z.string().trim().min(1).max(40),
-  lastName: z.string().trim().min(1).max(40),
+  fullName: z.string().trim().min(2).max(80).regex(/^[^<>\u0000-\u001f]+$/),
 });
 const profilePictureSchema = z.object({ dataUrl: z.string().max(12 * 1024 * 1024).regex(/^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/i) });
 let googleClient: OAuth2Client | null = null;
 
-const emailRequestSchema = z.object({
-  // Names are optional so an existing account can continue with just its email; they are required only to create a new account.
-  firstName: z.string().trim().max(40).regex(/^[^<>\u0000-\u001f]*$/).optional().default(""),
-  lastName: z.string().trim().max(40).regex(/^[^<>\u0000-\u001f]*$/).optional().default(""),
+const linkRequestSchema = z.object({
   email: z.string().trim().email().max(254),
+  fullName: z.string().trim().min(2).max(80).regex(/^[^<>\u0000-\u001f]+$/).optional(),
+  pollSecret: z.string().regex(/^[a-f0-9]{32,64}$/).optional(),
 });
-const linkRequestSchema = z.object({ email: z.string().trim().email().max(254), pollSecret: z.string().regex(/^[a-f0-9]{32,64}$/).optional() });
 const linkVerifySchema = z.object({ token: z.string().trim().regex(/^[a-f0-9]{64}$/) });
 const linkPollSchema = z.object({ email: z.string().trim().email().max(254), pollSecret: z.string().regex(/^[a-f0-9]{32,64}$/) });
 function authSecret(): string {
@@ -111,12 +108,14 @@ router.post("/register/request-link", emailCodeRequestLimiter, async (req, res) 
   try {
     const existing = await User.findOne({ email }).select("accountStatus displayName").lean();
     if (existing?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
-    const greetingName = firstNameOf(String(existing?.displayName || "")) || "there";
+    const fullName = String(existing?.displayName || parsed.data.fullName || "").replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!existing && fullName.length < 2) return res.status(400).json({ error: "Enter your full name to create your account." });
+    const greetingName = firstNameOf(fullName) || "there";
     const recent = await EmailVerification.findOne({ email }).select("sentAt").lean();
     if (recent?.sentAt && Date.now() - new Date(recent.sentAt).getTime() < 30_000) return res.status(429).json({ error: "A link was sent recently. Check your inbox before requesting another." });
     const token = crypto.randomBytes(32).toString("hex");
     const url = signInLinkUrl(token);
-    const $set: Record<string, unknown> = { email, codeHash: linkDigest("link", token), firstName: greetingName, lastName: "-", expiresAt: new Date(Date.now() + LINK_LIFETIME_MS), attempts: 0, sentAt: new Date() };
+    const $set: Record<string, unknown> = { email, codeHash: linkDigest("link", token), displayName: fullName, expiresAt: new Date(Date.now() + LINK_LIFETIME_MS), attempts: 0, sentAt: new Date() };
     const $unset: Record<string, ""> = { ticketHash: "", verifiedAt: "", approvedAt: "", linkUsedAt: "" };
     if (parsed.data.pollSecret) $set.pollHash = linkDigest("poll", parsed.data.pollSecret); else $unset.pollHash = "";
     await EmailVerification.findOneAndUpdate({ email }, { $set, $unset }, { upsert: true, new: true, setDefaultsOnInsert: true });
@@ -136,22 +135,35 @@ router.post("/register/verify-link", emailCodeVerifyLimiter, async (req, res) =>
     const challenge = await EmailVerification.findOne({ codeHash: linkDigest("link", parsed.data.token), expiresAt: { $gt: new Date() } });
     if (!challenge || challenge.linkUsedAt) return res.status(400).json({ error: "This sign-in link expired or was already used. Request a new one." });
     const email = challenge.email.toLowerCase();
-    const user = await User.findOne({ email });
+    let user = await User.findOne({ email });
     if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
+    let isNewUser = false;
     challenge.linkUsedAt = new Date();
     if (!user) {
-      const ticket = crypto.randomBytes(32).toString("hex");
-      challenge.ticketHash = ticketHash(ticket);
-      challenge.verifiedAt = new Date();
-      challenge.expiresAt = new Date(Date.now() + 20 * 60_000);
-      await challenge.save();
-      return res.json({ needsProfile: true, ticket, email });
+      const displayName = String(challenge.displayName || "").replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+      if (displayName.length >= 2) {
+        // Create the account as part of link activation, so the user can go straight to the workspace.
+        user = await User.findOneAndUpdate(
+          { email },
+          { $setOnInsert: { email, displayName, picture: "", platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" } },
+          { new: true, upsert: true, setDefaultsOnInsert: true, runValidators: true },
+        );
+        isNewUser = true;
+      } else {
+        const ticket = crypto.randomBytes(32).toString("hex");
+        challenge.ticketHash = ticketHash(ticket);
+        challenge.verifiedAt = new Date();
+        challenge.expiresAt = new Date(Date.now() + 20 * 60_000);
+        await challenge.save();
+        return res.json({ needsProfile: true, ticket, email });
+      }
     }
+    if (!user) return res.status(500).json({ error: "Could not finish creating your account. Please try again." });
     await finishChallenge(challenge);
     const result = await issueEmailSession(user, req);
-    void PlatformEvent.create({ category: "auth", action: "email_link_login", actorId: result.user.id, actorName: result.user.displayName, path: "/api/auth/register/verify-link" }).catch(() => undefined);
-    sendCourtesyEmail(email, welcomeBackEmail({ firstName: firstNameOf(result.user.displayName) }));
-    return res.json({ ...result, isNewUser: false, email });
+    void PlatformEvent.create({ category: "auth", action: isNewUser ? "email_account_created" : "email_link_login", actorId: result.user.id, actorName: result.user.displayName, path: "/api/auth/register/verify-link" }).catch(() => undefined);
+    sendCourtesyEmail(email, isNewUser ? welcomeEmail({ firstName: firstNameOf(result.user.displayName) }) : welcomeBackEmail({ firstName: firstNameOf(result.user.displayName) }));
+    return res.json({ ...result, isNewUser, email });
   } catch (error) {
     console.error("[auth/register/verify-link] failed", error instanceof Error ? error.message : error);
     return res.status(500).json({ error: "Could not verify your sign-in link. Please try again." });
@@ -192,12 +204,11 @@ async function finishChallenge(challenge: any) {
 const completeSchema = z.object({
   email: z.string().trim().email().max(254),
   ticket: z.string().trim().regex(/^[a-f0-9]{64}$/),
-  firstName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
-  lastName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
+  fullName: z.string().trim().min(2).max(80).regex(/^[^<>\u0000-\u001f]+$/),
 });
 router.post("/register/complete", emailCodeVerifyLimiter, async (req, res) => {
   const parsed = completeSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter your first name and last name." });
+  if (!parsed.success) return res.status(400).json({ error: "Enter your full name." });
   const email = parsed.data.email.toLowerCase();
   try {
     const challenge = await EmailVerification.findOne({ email, expiresAt: { $gt: new Date() } });
@@ -210,7 +221,7 @@ router.post("/register/complete", emailCodeVerifyLimiter, async (req, res) => {
     if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
     let isNewUser = false;
     if (!user) {
-      const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+      const displayName = parsed.data.fullName.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
       user = await User.create({ email, displayName, picture: "", platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" });
       isNewUser = true;
     }
@@ -289,8 +300,8 @@ router.get("/me", optionalAuth, requireRegisteredAuth, requireAuth, async (req, 
 
 router.patch("/profile", optionalAuth, requireRegisteredAuth, requireAuth, async (req, res) => {
   const parsed = profileSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter your first and last name." });
-  const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!parsed.success) return res.status(400).json({ error: "Enter your full name." });
+  const displayName = parsed.data.fullName.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   try {
     const user = await User.findByIdAndUpdate(req.auth!.userId, { $set: { displayName } }, { new: true, runValidators: true }).select("displayName email picture platformRole canCreateMeetings");
     if (!user) return res.status(404).json({ error: "Your account is no longer available." });

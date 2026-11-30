@@ -157,16 +157,16 @@ function request<T>(path: string, init: RequestInit = {}, accessToken?: string):
 export const api = {
   googleSignIn: (credential: string) =>
     request<{ token: string; user: User }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }),
-  requestEmailLink: (email: string, pollSecret: string) =>
-    request<{ success: boolean; isNewUser: boolean; expiresInSeconds: number; message: string }>("/auth/register/request-link", { method: "POST", body: JSON.stringify({ email, pollSecret }) }),
+  requestEmailLink: (email: string, pollSecret: string, fullName = "") =>
+    request<{ success: boolean; isNewUser: boolean; expiresInSeconds: number; message: string }>("/auth/register/request-link", { method: "POST", body: JSON.stringify({ email, pollSecret, ...(fullName.trim() ? { fullName: fullName.trim() } : {}) }) }),
   verifyEmailLink: (token: string) =>
     request<{ token: string; user: User; isNewUser?: boolean; email?: string } | { needsProfile: true; ticket: string; email: string }>("/auth/register/verify-link", { method: "POST", body: JSON.stringify({ token }) }),
   emailLinkStatus: (email: string, pollSecret: string) =>
     request<{ status: "waiting" } | { status: "approved"; token: string; user: User }>("/auth/register/link-status", { method: "POST", body: JSON.stringify({ email, pollSecret }) }),
-  completeEmailSignup: (email: string, ticket: string, firstName: string, lastName: string) =>
-    request<{ token: string; user: User; isNewUser: boolean }>("/auth/register/complete", { method: "POST", body: JSON.stringify({ email, ticket, firstName, lastName }) }),
+  completeEmailSignup: (email: string, ticket: string, fullName: string) =>
+    request<{ token: string; user: User; isNewUser: boolean }>("/auth/register/complete", { method: "POST", body: JSON.stringify({ email, ticket, fullName }) }),
   me: () => request<{ user: User; token?: string }>("/auth/me"),
-  updateProfile: (firstName: string, lastName: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ firstName, lastName }) }),
+  updateProfile: (fullName: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ fullName }) }),
   uploadProfilePicture: (dataUrl: string, accessToken?: string) => request<{ user: User }>("/auth/profile-picture", { method: "POST", body: JSON.stringify({ dataUrl }) }, accessToken),
   sessionHeartbeat: () => request<{ success: boolean }>("/auth/session-heartbeat", { method: "POST" }),
   logout: () => request<{ success: boolean }>("/auth/logout", { method: "POST" }),

@@ -29,6 +29,7 @@ interface AppContextValue {
   refreshMeetings: (force?: boolean) => Promise<void>;
   openAuth: () => void;
   completeAuth: (user: User, token: string) => void;
+  updateCurrentUser: (user: User) => void;
   openSchedule: (instant?: boolean) => void;
   signOut: () => void;
   logoutNow: () => void;
@@ -356,6 +357,173 @@ function getMeetingStateLabel(meeting: Meeting) {
   return "Scheduled";
 }
 
+type NativeTextField = HTMLInputElement | HTMLTextAreaElement;
+type TextEntryState = {
+  target: NativeTextField;
+  label: string;
+  value: string;
+  placeholder: string;
+  inputType: string;
+  multiline: boolean;
+  maxLength: number;
+  minLength: number;
+  required: boolean;
+  autoComplete: string;
+  inputMode: string;
+  autoCapitalize: string;
+  autoCorrect: string;
+  spellCheck: boolean;
+};
+
+/** Keep full-screen editors pinned to the visible viewport when the mobile keyboard opens. */
+function useVisualViewportScreen(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const viewport = window.visualViewport;
+    const update = () => {
+      const height = viewport?.height || window.innerHeight;
+      const top = viewport?.offsetTop || 0;
+      document.documentElement.style.setProperty("--text-entry-vh", `${height}px`);
+      document.documentElement.style.setProperty("--text-entry-top", `${top}px`);
+    };
+    update();
+    viewport?.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    return () => {
+      viewport?.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      document.documentElement.style.removeProperty("--text-entry-vh");
+      document.documentElement.style.removeProperty("--text-entry-top");
+    };
+  }, [enabled]);
+}
+
+/**
+ * Text inputs in sheets and dialogs open in a dedicated full-screen editor.
+ * The original React field is updated with a native input event on Save, so
+ * existing controlled state, form validation, and submit handlers stay intact.
+ */
+function FullScreenTextEntry() {
+  const [entry, setEntry] = useState<TextEntryState | null>(null);
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  useVisualViewportScreen(Boolean(entry));
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (entry || !(event.target instanceof Element)) return;
+      const clicked = event.target;
+      let field = clicked.closest("input, textarea") as NativeTextField | null;
+      if (!field) {
+        const label = clicked.closest("label") as HTMLLabelElement | null;
+        const control = label?.control;
+        if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) field = control;
+      }
+      if (!field || field.disabled || field.readOnly || field.hasAttribute("data-native-entry") || field.closest(".text-entry-screen")) return;
+      if (field instanceof HTMLInputElement && ["hidden", "file", "checkbox", "radio", "range", "submit", "reset", "button", "image", "color", "date", "time", "datetime-local", "month", "week"].includes(field.type)) return;
+      if (field.closest("[data-skip-fullscreen-entry], .otp-row")) return;
+      const label = field.getAttribute("aria-label")
+        || Array.from(field.labels || []).map((item) => item.textContent?.trim() || "").find(Boolean)
+        || field.getAttribute("placeholder")
+        || (field instanceof HTMLTextAreaElement ? "Description" : "Enter text");
+      const next: TextEntryState = {
+        target: field,
+        label: label.replace(/\s+/g, " ").trim(),
+        value: field.value,
+        placeholder: field.placeholder || "",
+        inputType: field instanceof HTMLInputElement ? field.type || "text" : "text",
+        multiline: field instanceof HTMLTextAreaElement,
+        maxLength: field.maxLength,
+        minLength: field.minLength,
+        required: field.required,
+        autoComplete: field.autocomplete || "off",
+        inputMode: field.getAttribute("inputmode") || "text",
+        autoCapitalize: field.getAttribute("autocapitalize") || "sentences",
+        autoCorrect: field.getAttribute("autocorrect") || "on",
+        spellCheck: field.spellcheck,
+      };
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setValue(next.value);
+      setError("");
+      setEntry(next);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [entry]);
+
+  useEffect(() => {
+    if (!entry) return;
+    document.body.classList.add("text-entry-open");
+    const timer = window.setTimeout(() => {
+      const field = inputRef.current;
+      if (!field) return;
+      field.focus({ preventScroll: true });
+      if (field instanceof HTMLInputElement && field.type !== "password") {
+        try { field.setSelectionRange(field.value.length, field.value.length); } catch { /* Some input types do not support selection. */ }
+      }
+    }, 80);
+    return () => { window.clearTimeout(timer); document.body.classList.remove("text-entry-open"); };
+  }, [entry]);
+
+  function close() { setEntry(null); setError(""); }
+  function save(event: FormEvent) {
+    event.preventDefault();
+    if (!entry) return;
+    const cleaned = value;
+    if (entry.required && !cleaned.trim()) { setError(`${entry.label} is required.`); return; }
+    if (entry.minLength > 0 && cleaned.length > 0 && cleaned.length < entry.minLength) { setError(`Enter at least ${entry.minLength} characters.`); return; }
+    if (entry.maxLength > 0 && cleaned.length > entry.maxLength) { setError(`Use ${entry.maxLength} characters or fewer.`); return; }
+    if (entry.inputType === "email" && cleaned.trim() && !/^\S+@\S+\.\S+$/.test(cleaned.trim())) { setError("Enter a valid email address."); return; }
+    const target = entry.target;
+    if (!target.isConnected) { close(); return; }
+    const prototype = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    if (setter) setter.call(target, cleaned);
+    else target.value = cleaned;
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    target.blur();
+    close();
+  }
+
+  if (!entry) return null;
+  const sharedProps = {
+    value,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setValue(event.target.value); setError(""); },
+    placeholder: entry.placeholder,
+    autoComplete: entry.autoComplete,
+    inputMode: entry.inputMode as React.HTMLAttributes<HTMLInputElement>["inputMode"],
+    autoCapitalize: entry.autoCapitalize,
+    autoCorrect: entry.autoCorrect,
+    spellCheck: entry.spellCheck,
+    maxLength: entry.maxLength > 0 ? entry.maxLength : undefined,
+    "aria-label": entry.label,
+  };
+  return createPortal(
+    <section className="text-entry-screen" role="dialog" aria-modal="true" aria-label={`Edit ${entry.label}`}>
+      <header className="text-entry-header"><button type="button" onClick={close} aria-label="Back"><ArrowLeft size={25}/></button><h1>{entry.label}</h1></header>
+      <form className="text-entry-form" onSubmit={save}>
+        <div className="text-entry-content">
+          <label className="text-entry-field"><span>{entry.label}</span>
+            {entry.multiline
+              ? <textarea ref={inputRef as RefObject<HTMLTextAreaElement>} {...sharedProps} rows={5} autoFocus />
+              : <input ref={inputRef as RefObject<HTMLInputElement>} {...sharedProps} type={entry.inputType} enterKeyHint="done" autoFocus />}
+          </label>
+          {entry.maxLength > 0 && <div className="text-entry-count">{value.length}/{entry.maxLength}</div>}
+          {error && <div className="inline-error" role="alert">{error}</div>}
+        </div>
+        <footer className="text-entry-footer"><button type="submit" className="button button-primary button-full">Save</button></footer>
+      </form>
+    </section>,
+    document.body,
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(() => getRegisteredAuthToken() ? (readCache<User>("user")?.value ?? null) : null);
   const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
@@ -542,6 +710,10 @@ export default function App() {
     }
     setScheduleOpen(true);
   }, [user]);
+  const updateCurrentUser = useCallback((nextUser: User) => {
+    setUser(nextUser);
+    writeCache("user", nextUser);
+  }, []);
   const completeAuth = useCallback((nextUser: User, token: string) => {
     // Switching to a different account: drop the previous account's cached data so nothing of it shows for the new one.
     if (user && user.id !== nextUser.id) {
@@ -599,8 +771,8 @@ export default function App() {
   const livePublicMeetings = useMemo(() => publicMeetings.filter((meeting) => meeting.meetingType === "prayer").map((meeting) => expireMeetingLocally(meeting, clock)), [publicMeetings, clock]);
 
   const contextValue = useMemo<AppContextValue>(() => ({
-    user, meetings: liveMeetings, publicMeetings: livePublicMeetings, loadingMeetings, refreshMeetings, openAuth, completeAuth, openSchedule, signOut, logoutNow: performLogout, theme, toggleTheme,
-  }), [user, liveMeetings, livePublicMeetings, loadingMeetings, refreshMeetings, openAuth, completeAuth, openSchedule, signOut, performLogout, theme, toggleTheme]);
+    user, meetings: liveMeetings, publicMeetings: livePublicMeetings, loadingMeetings, refreshMeetings, openAuth, completeAuth, updateCurrentUser, openSchedule, signOut, logoutNow: performLogout, theme, toggleTheme,
+  }), [user, liveMeetings, livePublicMeetings, loadingMeetings, refreshMeetings, openAuth, completeAuth, updateCurrentUser, openSchedule, signOut, performLogout, theme, toggleTheme]);
 
   return (
     <AppContext.Provider value={contextValue}>
@@ -620,7 +792,7 @@ export default function App() {
       {logoutAsk && <ConfirmPrompt icon={<LogOut size={26}/>} title="Log out of your account?" message="You will need to log in again to host prayers or see your recordings. Guests can still join with a name." confirmLabel="Yes, log out" cancelLabel="No, stay logged in" onCancel={() => setLogoutAsk(false)} onConfirm={() => { setLogoutAsk(false); performLogout(); }}/>}
       {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onAuthenticated={completeAuth} currentName={user?.displayName} />}
       <LoginReminder loggedIn={Boolean(user)} blocked={authOpen || logoutAsk || scheduleOpen || Boolean(activeRoomSlug) || /^\/(room|meeting)\//.test(location.pathname)} onLogin={openAuth} />
-      {profileEditOpen && user && <ProfileEditModal user={user} onClose={() => setProfileEditOpen(false)} onUpdated={(nextUser) => { setUser(nextUser); writeCache("user", nextUser); setProfileEditOpen(false); window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your profile has been updated." } })); }} />}
+      {profileEditOpen && user && <ProfileEditModal user={user} onClose={() => setProfileEditOpen(false)} onUpdated={(nextUser) => { updateCurrentUser(nextUser); setProfileEditOpen(false); window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your name has been updated." } })); }} />}
       {scheduleOpen && user && (user.canCreateMeetings || user.isAdmin) && <ScheduleModal onClose={() => setScheduleOpen(false)} onCreated={(meeting) => {
         if (meeting.meetingType === "prayer") {
           const merge = (list: Meeting[]) => [meeting, ...list.filter((item) => item.slug !== meeting.slug)];
@@ -632,6 +804,7 @@ export default function App() {
       }} />}
       {!location.pathname.startsWith("/room/") && !location.pathname.startsWith("/meeting/") && <InstallPwaButton />}
       <ToastHost />
+      <FullScreenTextEntry />
     </AppContext.Provider>
   );
 }
@@ -660,16 +833,18 @@ function BrandLogo() {
   return <img className="brand-logo-img" src="/logo-emblem.svg" alt="" aria-hidden="true" draggable={false}/>;
 }
 
-/** Top bar profile picture: opens a profile card (popover on desktop, bottom sheet on phones) with Change account and Logout. */
-function ProfileMenu({ user, onSignOut, onChangeAccount }: { user: User; onSignOut: () => void; onChangeAccount: () => void }) {
+/** Top bar profile picture: a compact profile card with direct name/photo editing. */
+function ProfileMenu({ user, onSignOut, onChangeAccount, onUpdated }: { user: User; onSignOut: () => void; onChangeAccount: () => void; onUpdated: (user: User) => void }) {
   const [open, setOpen] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
   const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const dragStart = useRef<number | null>(null);
   const dragFrame = useRef(0);
   const close = useCallback(() => { setOpen(false); dragStart.current = null; }, []);
-  // While the sheet is open the page itself must not pull-to-refresh or scroll.
   useEffect(() => {
     if (!open) return;
     document.documentElement.classList.add("no-pull-refresh");
@@ -686,7 +861,6 @@ function ProfileMenu({ user, onSignOut, onChangeAccount }: { user: User; onSignO
     const sheet = sheetRef.current;
     if (!sheet) return;
     window.cancelAnimationFrame(dragFrame.current);
-    // Moves the sheet straight on the compositor: no React re-render while the finger is down.
     dragFrame.current = window.requestAnimationFrame(() => { sheet.style.animation = "none"; sheet.style.transition = "none"; sheet.style.transform = `translate3d(0, ${delta}px, 0)`; });
   };
   const onSheetPointerEnd = (event: ReactPointerEvent<HTMLElement>) => {
@@ -714,6 +888,18 @@ function ProfileMenu({ user, onSignOut, onChangeAccount }: { user: User; onSignO
     window.addEventListener("resize", onResize);
     return () => { document.removeEventListener("keydown", onKey); window.removeEventListener("resize", onResize); };
   }, [open]);
+  async function chooseProfilePhoto(file?: File) {
+    if (!file || photoBusy) return;
+    setPhotoBusy(true); setPhotoError("");
+    try {
+      const dataUrl = await optimizeImageFile(file, 900, 900);
+      const updated = (await api.uploadProfilePicture(dataUrl)).user;
+      onUpdated(updated);
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your profile photo has been updated." } }));
+    } catch (cause) {
+      setPhotoError(cause instanceof Error ? cause.message : "Could not update your profile photo.");
+    } finally { setPhotoBusy(false); }
+  }
   return <>
     <button ref={triggerRef} type="button" className={`profile-trigger ${open ? "profile-trigger-open" : ""}`} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} aria-label="Open profile menu" title={user.displayName}>
       <ProfilePhoto className="profile-avatar" src={user.picture} name={user.displayName} />
@@ -726,12 +912,17 @@ function ProfileMenu({ user, onSignOut, onChangeAccount }: { user: User; onSignO
           <span className="profile-sheet-grab" aria-hidden="true"/>
           <button type="button" className="profile-sheet-close" onClick={close} aria-label="Close profile"><X size={16}/></button>
           <div className="profile-sheet-head">
-            <ProfilePhoto className="profile-sheet-photo" src={user.picture} name={user.displayName} size={320}/>
-            <b title={user.displayName}>{user.displayName}</b>
+            <button type="button" className="profile-sheet-photo-button" onClick={() => photoInputRef.current?.click()} disabled={photoBusy} aria-label="Change profile photo">
+              <ProfilePhoto className="profile-sheet-photo" src={user.picture} name={user.displayName} size={320}/>
+              <span className="profile-sheet-camera"><Camera size={19}/></span>
+              {photoBusy && <span className="profile-sheet-photo-loading"><LoaderCircle size={18} className="spin"/></span>}
+            </button>
+            <input ref={photoInputRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void chooseProfilePhoto(file); }}/>
+            <button type="button" className="profile-sheet-name-button" title="Edit your full name" onClick={() => window.dispatchEvent(new Event("meet-edit-profile"))}>{user.displayName}</button>
             {user.email && <small title={user.email}>{user.email}</small>}
+            {photoError && <span className="profile-sheet-error" role="alert">{photoError}</span>}
           </div>
           <div className="profile-sheet-actions">
-            <button type="button" className="profile-sheet-action" onClick={() => { close(); window.dispatchEvent(new Event("meet-edit-profile")); }}><UserRound size={17}/><span>Edit profile</span></button>
             <button type="button" className="profile-sheet-action" onClick={() => { close(); onChangeAccount(); }}><Users size={17}/><span>Change account</span></button>
             <button type="button" className="profile-sheet-action profile-sheet-danger" onClick={() => { close(); onSignOut(); }}><LogOut size={17}/><span>Logout</span></button>
           </div>
@@ -740,54 +931,43 @@ function ProfileMenu({ user, onSignOut, onChangeAccount }: { user: User; onSignO
   </>;
 }
 
+/** Full-screen name editor: the profile name is the single source of truth used throughout the app and meeting room. */
 function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: () => void; onUpdated: (user: User) => void }) {
-  const [firstName, setFirstName] = useState(user.displayName.trim().split(/\s+/)[0] || "");
-  const [lastName, setLastName] = useState(user.displayName.trim().split(/\s+/).slice(1).join(" "));
-  const [photoData, setPhotoData] = useState("");
-  const [photoPreview, setPhotoPreview] = useState(user.picture || "");
+  const [fullName, setFullName] = useState(user.displayName || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  async function choosePhoto(file?: File) {
-    if (!file) return;
-    try { const data = await optimizeImageFile(file, 900, 900); setPhotoData(data); setPhotoPreview(data); setError(""); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare the photo."); }
-  }
+  useVisualViewportScreen(true);
+  useBackClose(true, onClose);
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const timer = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 160);
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKeyDown);
+    return () => { window.clearTimeout(timer); document.removeEventListener("keydown", onKeyDown); document.body.style.overflow = previous; };
+  }, [onClose]);
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
-    if (!firstName.trim() || !lastName.trim()) { setError("Enter your first and last name."); return; }
+    const cleanName = fullName.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
+    if (busy || cleanName.length < 2) { setError("Enter your full name."); return; }
     setBusy(true); setError("");
-    try {
-      let updated = (await api.updateProfile(firstName.trim(), lastName.trim())).user;
-      if (photoData) updated = (await api.uploadProfilePicture(photoData)).user;
-      onUpdated(updated);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update your profile."); }
+    try { onUpdated((await api.updateProfile(cleanName)).user); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update your name."); }
     finally { setBusy(false); }
   }
-  return <Modal onClose={onClose} wide={false} solidTop closable>
-    <form className="auth-modal-content guest-modal-content auth-signup-mode profile-edit-content" onSubmit={save}>
-      <div className="signup-avatar-slot">
-        <button type="button" className="signup-avatar-button" onClick={() => inputRef.current?.click()} aria-label="Change profile photo">
-          <ProfilePhoto key={photoPreview ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={photoPreview || undefined} name={`${firstName} ${lastName}`.trim() || user.displayName} className="signup-avatar" size={256}/>
-          <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
-        </button>
-        <input ref={inputRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }}/>
-      </div>
-      <p className="section-overline">YOUR ACCOUNT</p>
-      <h2>Edit profile</h2>
-      <p className="modal-subtitle">Update the name and optional photo other participants see in prayers.</p>
-      <div className="form-stack auth-email-form">
-        <div className="guest-modal-fields auth-signup-fields">
-          <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} maxLength={40} required autoComplete="given-name" placeholder="First name"/></label>
-          <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} maxLength={40} required autoComplete="family-name" placeholder="Last name"/></label>
-          <label className="auth-field-wide"><span>Email address</span><input value={user.email} readOnly aria-readonly="true"/></label>
-        </div>
+  return createPortal(
+    <div className="profile-name-screen" role="dialog" aria-modal="true" aria-labelledby="profile-name-title">
+      <header className="profile-name-header"><button type="button" onClick={onClose} aria-label="Back to profile"><ArrowLeft size={25}/></button><h1 id="profile-name-title">Name</h1></header>
+      <form className="profile-name-form" onSubmit={(event) => void save(event)}>
+        <label className="profile-name-field"><span>Your full name</span><input ref={inputRef} data-native-entry="true" value={fullName} onChange={(event) => { setFullName(event.target.value); setError(""); }} placeholder="Enter your full name" maxLength={80} autoComplete="name" enterKeyHint="done"/></label>
+        <div className="profile-name-count">{fullName.length}/80</div>
+        <p className="profile-name-help">Your name will be visible to people in meetings and prayers.</p>
         {error && <div className="inline-error" role="alert">{error}</div>}
-        <div className="profile-edit-actions"><button type="button" className="button button-soft" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin"/> : <Check size={16}/>} Save profile</button></div>
-      </div>
-    </form>
-  </Modal>;
+        <div className="profile-name-footer"><button type="submit" className="button button-primary button-full" disabled={busy || fullName.trim().length < 2}>{busy ? <><LoaderCircle size={16} className="spin"/> Saving…</> : "Save"}</button></div>
+      </form>
+    </div>, document.body,
+  );
 }
 
 type PwaPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
@@ -865,7 +1045,7 @@ const HELP_GUIDES: { id: string; icon: ReactNode; title: string; summary: string
   { id: "join", icon: <HeartHandshake size={18}/>, title: "Joining a prayer room", summary: "Enter a live or upcoming online prayer.", steps: [
     "Open Home from the sidebar (or the bottom bar on your phone) and find the prayer you want.",
     "Tap the card to open its details, then choose Join prayer. If the prayer has not started yet the room opens automatically at its scheduled time.",
-    "Login with Google, or continue as a guest with your first and last name. Guest access only works for that one prayer.",
+    "Login with Google, or continue as a guest with your full name. Guest access only works for that one prayer.",
     "Choose whether your camera and microphone should be on, then tap Join. You can change both once you are inside the room.",
   ] },
   { id: "invite", icon: <Link2 size={18}/>, title: "Using an invitation link", summary: "Open a link someone shared with you.", steps: [
@@ -950,7 +1130,7 @@ function HelpSupportModal({ onClose }: { onClose: () => void }) {
 
 function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: ReactNode; mobileNavOpen: boolean; setMobileNavOpen: (v: boolean) => void }) {
   const [helpOpen, setHelpOpen] = useState(false);
-  const { user, openAuth, openSchedule, signOut } = useAppContext();
+  const { user, openAuth, openSchedule, signOut, updateCurrentUser } = useAppContext();
   const location = useLocation();
   const routeActive = location.pathname === "/recordings" ? "recordings" : location.pathname === "/admin" ? "admin" : "home";
   // The tapped link turns active on the spot (no gray in-between), then the route catches up.
@@ -1042,7 +1222,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
             <ThemeToggle />
             {user ? (
               <div className="profile-menu">
-                <ProfileMenu user={user} onSignOut={signOut} onChangeAccount={openAuth} />
+                <ProfileMenu user={user} onSignOut={signOut} onChangeAccount={openAuth} onUpdated={updateCurrentUser} />
               </div>
             ) : <button className="button button-soft button-small header-login-btn" onClick={openAuth}><LogIn size={16} /> Login</button>}
             {(user?.canCreateMeetings || user?.isAdmin) && <button className="button button-primary button-small topbar-create" onClick={() => openSchedule(false)}><Plus size={17} /> Create</button>}
@@ -5485,42 +5665,38 @@ function SwitchProfileModal({ user, error, onClose, onGoogleCredential, onGuest 
   </Modal>;
 }
 
-/** Asks a guest for first and last name (one field each). Works as a bottom sheet on phones through the shared Modal. */
+/** One full-name field for guests; the same name is sent to participant profiles and room metadata. */
 function GuestNameModal({ initialName, onClose, onSave }: { initialName: string; onClose: () => void; onSave: (displayName: string) => Promise<void> }) {
-  const parts = initialName.trim().split(/\s+/).filter(Boolean);
-  const [firstName, setFirstName] = useState(parts[0] || "");
-  const [lastName, setLastName] = useState(parts.slice(1).join(" "));
+  const [fullName, setFullName] = useState(initialName);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const clean = (value: string) => value.replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
-  const fullName = [clean(firstName), clean(lastName)].filter(Boolean).join(" ");
-  const ready = Boolean(clean(firstName)) && Boolean(clean(lastName));
+  const cleanName = fullName.replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!ready || saving) return;
+    if (cleanName.length < 2 || saving) return;
     setSaving(true); setError("");
-    try { await onSave(fullName); }
+    try { await onSave(cleanName); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save your name. Please try again."); setSaving(false); }
   }
   return <Modal onClose={onClose} wide={false} closable>
     <form className="auth-modal-content guest-modal-content" onSubmit={(event) => void submit(event)} noValidate>
-      <div className="guest-modal-avatar-slot" aria-hidden="true">{clean(firstName) ? <ProfilePhoto key={Array.from(clean(firstName))[0]?.toUpperCase()} name={clean(firstName)} className="guest-modal-avatar" size={160}/> : null}</div>
+      <div className="guest-modal-avatar-slot" aria-hidden="true">{cleanName ? <ProfilePhoto key={Array.from(cleanName)[0]?.toUpperCase()} name={cleanName} className="guest-modal-avatar" size={160}/> : null}</div>
       <p className="section-overline">CONTINUE AS GUEST</p>
       <h2>What should we call you?</h2>
-      <p className="modal-subtitle">Your name is shown to everyone in the room. No account or email is required.</p>
+      <p className="modal-subtitle">Your full name is shown to everyone in the room. No account or email is required.</p>
       <div className="guest-modal-fields">
-        <label htmlFor="guest-first-name"><span>First name</span><input id="guest-first-name" value={firstName} onChange={(event) => setFirstName(event.target.value)} placeholder="e.g. Mugisha" autoComplete="given-name" maxLength={40} autoFocus/></label>
-        <label htmlFor="guest-last-name"><span>Last name</span><input id="guest-last-name" value={lastName} onChange={(event) => setLastName(event.target.value)} placeholder="e.g. Chretien" autoComplete="family-name" maxLength={40}/></label>
+        <label htmlFor="guest-full-name"><span>Full name</span><input id="guest-full-name" value={fullName} onChange={(event) => setFullName(event.target.value)} placeholder="Enter your full name" autoComplete="name" maxLength={80}/></label>
       </div>
       {error && <div className="inline-error" role="alert">{error}</div>}
-      <button type="submit" className="button button-primary button-full guest-modal-save" disabled={!ready || saving}>{saving ? <><LoaderCircle size={16} className="spin"/> Saving…</> : "Save"}</button>
+      <button type="submit" className="button button-primary button-full guest-modal-save" disabled={cleanName.length < 2 || saving}>{saving ? <><LoaderCircle size={16} className="spin"/> Saving…</> : "Save"}</button>
       <p className="auth-legal"><ShieldCheck size={13}/> Guest access is limited to this meeting.</p>
     </form>
   </Modal>;
 }
 
 const linkVerifications = new Map<string, ReturnType<typeof api.verifyEmailLink>>();
-/** Opened from the sign-in link in the email: signs an existing account in straight away, or asks a new person for their name. */
+const hideAuthSplash = () => (window as unknown as { __hideSplash?: () => void }).__hideSplash?.();
+/** The animated HTML splash remains visible until verification and session creation are complete. */
 function AuthVerifyPage() {
   const { completeAuth } = useAppContext();
   const navigate = useNavigate();
@@ -5528,29 +5704,39 @@ function AuthVerifyPage() {
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [ticket, setTicket] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [fullName, setFullName] = useState("");
   const [busy, setBusy] = useState(false);
   const [photoData, setPhotoData] = useState("");
   const photoRef = useRef<HTMLInputElement>(null);
+  useVisualViewportScreen(state === "profile");
   const completeRef = useRef(completeAuth);
   completeRef.current = completeAuth;
   useEffect(() => {
     const raw = (window.location.hash.replace(/^#/, "") + "&" + window.location.search.replace(/^\?/, ""));
     const token = new URLSearchParams(raw).get("token") || "";
-    // Remove the one-time token from the address bar and history right away.
     window.history.replaceState(null, "", "/auth/verify");
-    if (!/^[a-f0-9]{64}$/.test(token)) { setError("This sign-in link is not valid. Request a new one."); setState("error"); return; }
+    if (!/^[a-f0-9]{64}$/.test(token)) { hideAuthSplash(); setError("This sign-in link is not valid. Request a new one."); setState("error"); return; }
     let cancelled = false;
     let pending = linkVerifications.get(token);
     if (!pending) { pending = api.verifyEmailLink(token); linkVerifications.set(token, pending); }
     pending.then(async (result) => {
       if (cancelled) return;
-      if ("needsProfile" in result) { setTicket(result.ticket); setEmail(result.email); setState("profile"); return; }
+      if ("needsProfile" in result) {
+        hideAuthSplash();
+        setTicket(result.ticket); setEmail(result.email); setState("profile");
+        return;
+      }
       await preloadPhotoBriefly(result.user.picture, 512, 1200);
+      if (cancelled) return;
       completeRef.current(result.user, result.token);
       navigate("/", { replace: true });
-    }).catch((cause) => { if (cancelled) return; setError(cause instanceof Error ? cause.message : "Could not verify your sign-in link."); setState("error"); });
+      hideAuthSplash();
+    }).catch((cause) => {
+      if (cancelled) return;
+      hideAuthSplash();
+      setError(cause instanceof Error ? cause.message : "Could not verify your sign-in link.");
+      setState("error");
+    });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -5561,41 +5747,31 @@ function AuthVerifyPage() {
   }
   async function finish(event: FormEvent) {
     event.preventDefault();
-    if (busy || !firstName.trim() || !lastName.trim()) return;
+    if (busy || fullName.trim().length < 2) return;
     setBusy(true); setError("");
     try {
-      const result = await api.completeEmailSignup(email, ticket, firstName.trim(), lastName.trim());
+      const result = await api.completeEmailSignup(email, ticket, fullName.trim());
       let user = result.user;
       if (photoData) {
         try { user = (await api.uploadProfilePicture(photoData, result.token)).user; }
-        catch (photoError) { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: photoError instanceof Error ? `Account created. Add your photo later from Edit profile: ${photoError.message}` : "Account created. You can add your photo later from Edit profile." } })); }
+        catch (photoError) { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: photoError instanceof Error ? `Account created. Add your photo later from your profile: ${photoError.message}` : "Account created. You can add your photo later from your profile." } })); }
       }
       completeAuth(user, result.token);
       navigate("/", { replace: true });
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create your account."); }
     finally { setBusy(false); }
   }
-  if (state === "verifying") return <StandaloneLoading label="Signing you in…"/>;
+  if (state === "verifying") return <div className="auth-verify-fallback" aria-label="Opening MEET ENIHAKOLE"><BrandLogo/></div>;
   if (state === "error") return <StandaloneError message={error} action={<Link to="/" className="button button-primary"><ArrowLeft size={16}/> Back to MEET ENIHAKOLE</Link>}/>;
-  return <Modal onClose={() => navigate("/", { replace: true })} wide={false}>
-    <div className="auth-modal-content guest-modal-content auth-signup-mode"><div className="signup-avatar-slot">
-      <button type="button" className="signup-avatar-button" onClick={() => photoRef.current?.click()} aria-label={photoData ? "Change profile photo" : "Add profile photo"}>
-        {photoData || firstName.trim() ? <ProfilePhoto key={photoData ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={photoData || undefined} name={firstName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
-        <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
-      </button>
-      <input ref={photoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }}/>
-    </div><p className="section-overline">EMAIL VERIFIED</p><h2>One last step</h2><p className="modal-subtitle">Tell us your name. A profile photo is optional.</p>
-      <form className="form-stack auth-email-form" onSubmit={(event) => void finish(event)} noValidate>
-        <div className="guest-modal-fields auth-signup-fields">
-          <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="given-name" placeholder="First name" maxLength={40}/></label>
-          <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" placeholder="Last name" maxLength={40}/></label>
-        </div>
-        <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Creating account…</> : "Create account"}</button>
-        {error && <div className="inline-error" role="alert">{error}</div>}
-      </form>
-      <p className="auth-legal"><ShieldCheck size={13}/> Join, schedule and manage meetings. A profile photo is optional.</p>
-    </div>
-  </Modal>;
+  return <div className="profile-name-screen auth-signup-screen" role="dialog" aria-modal="true" aria-labelledby="signup-name-title"><header className="profile-name-header"><button type="button" onClick={() => navigate("/", { replace: true })} aria-label="Back"><ArrowLeft size={25}/></button><h1 id="signup-name-title">Full name</h1></header><form className="profile-name-form" onSubmit={(event) => void finish(event)}>
+    <div className="profile-name-photo"><button type="button" className="signup-avatar-button" onClick={() => photoRef.current?.click()} aria-label={photoData ? "Change profile photo" : "Add profile photo"}>{photoData || fullName.trim() ? <ProfilePhoto key={photoData ? "photo" : Array.from(fullName.trim())[0]?.toUpperCase()} src={photoData || undefined} name={fullName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}<span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span></button><input ref={photoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }}/></div>
+    <label className="profile-name-field"><span>Your full name</span><input data-native-entry="true" value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" placeholder="Enter your full name" maxLength={80}/></label>
+    <div className="profile-name-count">{fullName.length}/80</div>
+    <p className="profile-name-help">This name will be visible to people in meetings and prayers.</p>
+    {error && <div className="inline-error" role="alert">{error}</div>}
+    <div className="profile-name-footer"><button type="submit" className="button button-primary button-full" disabled={busy || fullName.trim().length < 2}>{busy ? <><LoaderCircle size={16} className="spin"/> Creating account…</> : "Create account"}</button></div>
+    <p className="auth-legal"><ShieldCheck size={13}/> A profile photo is optional.</p>
+  </form></div>;
 }
 
 type AuthStep = "choose" | "email" | "sent" | "profile";
@@ -5609,10 +5785,12 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
   const [error, setError] = useState("");
   const [step, setStep] = useState<AuthStep>("choose");
   const [email, setEmail] = useState(knownEmail);
+  const [fullName, setFullName] = useState("");
   const pollSecretRef = useRef("");
   const [resendIn, setResendIn] = useState(0);
-  const emailRef = useRef<HTMLInputElement>(null);
+  const needsFullName = !returning || email.trim().toLowerCase() !== knownEmail.toLowerCase();
   const emailValid = /^\S+@\S+\.\S+$/.test(email.trim());
+  const fullNameValid = !needsFullName || fullName.trim().length >= 2;
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -5638,13 +5816,6 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
     return () => { stopped = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, email]);
-  // Focus the email box once the sheet has finished sliding in (no keyboard/animation fight on phones).
-  useEffect(() => {
-    if (step !== "email") return;
-    const timer = window.setTimeout(() => emailRef.current?.focus({ preventScroll: true }), window.innerWidth <= 720 ? 360 : 60);
-    return () => window.clearTimeout(timer);
-  }, [step]);
-
   async function handleCredential(credential: string) {
     setBusy(true); setError("");
     try {
@@ -5658,11 +5829,11 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
 
   async function requestLink(event?: FormEvent) {
     event?.preventDefault();
-    if (busy || !emailValid) return;
+    if (busy || !emailValid || !fullNameValid) return;
     setBusy(true); setError("");
     try {
       pollSecretRef.current = randomHex(24);
-      await api.requestEmailLink(email.trim(), pollSecretRef.current);
+      await api.requestEmailLink(email.trim(), pollSecretRef.current, needsFullName ? fullName.trim() : "");
       setResendIn(30);
       setStep("sent");
       window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Sign-in link sent. Check your inbox." } }));
@@ -5675,7 +5846,7 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
     setBusy(true); setError("");
     try {
       pollSecretRef.current = randomHex(24);
-      await api.requestEmailLink(email.trim(), pollSecretRef.current);
+      await api.requestEmailLink(email.trim(), pollSecretRef.current, needsFullName ? fullName.trim() : "");
       setResendIn(30);
       window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new sign-in link has been sent." } }));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resend the link."); }
@@ -5685,19 +5856,20 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
   const showEmailFlow = !currentName && step !== "choose";
   const heading = currentName ? "Change account" : step === "sent" ? "Check your email" : step === "email" ? (returning ? "Continue with email" : "Create your account") : "Good to have you here.";
   const subtitle = currentName ? "Choose another Google account to switch. Closing this keeps your current account active."
-    : step === "sent" ? `We sent a sign-in link to ${email.trim()}. Tap it to continue. It expires in 15 minutes.`
-    : step === "email" ? "Enter your email address and we will send you a sign-in link."
+    : step === "sent" ? `We sent a link to ${email.trim()}. It expires in 15 minutes.`
+    : step === "email" ? (needsFullName ? "Enter your full name and email address to create your account." : "Enter your email address and we will send you a sign-in link.")
     : "Continue with Google, or use your email address.";
   return <Modal onClose={onClose} wide={false} closable>
     <div className={`auth-modal-content ${showEmailFlow ? "guest-modal-content auth-signup-mode" : ""}`}><span className="modal-brand-icon"><BrandLogo/></span><p className="section-overline">WELCOME TO MEET ENIHAKOLE</p><h2>{heading}</h2><p className="modal-subtitle">{subtitle}</p>
       {showEmailFlow ? <form className="form-stack auth-email-form" onSubmit={(event) => void (step === "email" ? requestLink(event) : event.preventDefault())} noValidate>
         {step === "email" && <>
-          <label><span>Email address</span><input ref={emailRef} type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="send" placeholder="you@example.com" maxLength={254}/></label>
-          <button type="submit" className="button button-primary button-full" disabled={busy || !emailValid}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending link…</> : <><Mail size={16}/> Send sign-in link</>}</button>
+          {needsFullName && <label><span>Full name</span><input type="text" value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" placeholder="Enter your full name" maxLength={80}/></label>}
+          <label><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="send" placeholder="you@example.com" maxLength={254}/></label>
+          <button type="submit" className="button button-primary button-full" disabled={busy || !emailValid || !fullNameValid}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending link…</> : <><Mail size={16}/> Send sign-in link</>}</button>
           <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("choose"); setError(""); }}>Back</button>
         </>}
         {step === "sent" && <>
-          <div className="auth-link-sent" role="status"><LoaderCircle size={15} className="spin"/> Waiting for you to open the link…</div>
+          <div className="auth-link-sent" role="status"><Mail size={17}/><span>Check your email inbox and tap the activation link.</span></div>
           <button type="button" className="text-action centered-action" disabled={busy || resendIn > 0} onClick={() => void resendLink()}>{resendIn > 0 ? `Resend link in ${resendIn}s` : "Resend link"}</button>
           <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("email"); setError(""); }}>Change email</button>
         </>}
@@ -5898,7 +6070,7 @@ function ScheduleModal({ onClose, onCreated, editing, onSaved }: { onClose: () =
           <button type="button" className={`gathering-type-card ${meetingType === "prayer" ? "is-selected" : ""}`} aria-pressed={meetingType === "prayer"} onClick={() => { setMeetingType("prayer"); setError(""); }}><span><HeartHandshake size={22}/></span><b>Online Prayer</b><small>Publicly discoverable before, during, and after the prayer.</small></button>
         </div>}
         {step === 2 && <div className="form-stack schedule-form">
-          <label className="field-label">{meetingType === "prayer" ? "Prayer title" : "Meeting title"}<input value={title} onChange={(event) => setTitle(event.target.value)} minLength={3} maxLength={120} placeholder={meetingType === "prayer" ? "e.g. Wednesday morning prayer" : "e.g. Choir planning meeting"} required autoFocus/></label>
+          <label className="field-label">{meetingType === "prayer" ? "Prayer title" : "Meeting title"}<input value={title} onChange={(event) => setTitle(event.target.value)} minLength={3} maxLength={120} placeholder={meetingType === "prayer" ? "e.g. Wednesday morning prayer" : "e.g. Choir planning meeting"} required/></label>
           <label className="field-label">Description<textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={4} minLength={3} maxLength={1000} placeholder="Describe the purpose of this session and what participants can expect." required/></label>
           <input ref={coverInputRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void uploadCover(event.target.files?.[0])}/>
           <button type="button" className={`meeting-cover-upload ${thumbnailPreview ? "has-image" : ""}`} onClick={() => coverInputRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadCover(event.dataTransfer.files?.[0]); }} disabled={thumbnailBusy} aria-label="Add a meeting cover image">
