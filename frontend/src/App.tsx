@@ -13,7 +13,7 @@ import {
   BookOpen, Smartphone, Headphones, LifeBuoy, Mail,
   Pencil, Camera, Repeat, FileText, Bold, Italic, Underline, List, ListOrdered, Heading1, Heading2, IndentIncrease, IndentDecrease, Lightbulb,
 } from "lucide-react";
-import { api, ApiError, clearAuthToken, getRegisteredAuthToken, getGuestProfile, saveAuthToken, saveGuestAuthToken, type MeetingNotesPayload } from "./api";
+import { api, ApiError, clearAuthToken, getKnownEmail, getRegisteredAuthToken, getGuestProfile, rememberKnownEmail, saveAuthToken, saveGuestAuthToken, type MeetingNotesPayload } from "./api";
 import { AdminCenterPage, AudioRecordingPlayer, RecordingsPage } from "./ManagementPages";
 import { clearCachePrefix, patchCache, readCache, removeCache, writeCache } from "./cache";
 import type { JoinSession, Meeting, PrivateConversationSummary, PrivateMessage, User } from "./types";
@@ -510,6 +510,9 @@ export default function App() {
       if (getRegisteredAuthToken()) {
         try {
           const result = await api.me();
+          // The server hands back a fresh long-lived token so people stay signed in until they log out.
+          if (result.token && getRegisteredAuthToken()) saveAuthToken(result.token);
+          rememberKnownEmail(result.user.email);
           if (!cancelled) { setUser(result.user); writeCache("user", result.user); }
         } catch (cause) {
           // Only drop the session when the server says it is invalid, never because the network was slow or unreachable.
@@ -546,6 +549,7 @@ export default function App() {
       setMeetings([]);
     }
     saveAuthToken(token);
+    rememberKnownEmail(nextUser.email);
     setUser(nextUser);
     writeCache("user", nextUser);
     setAuthOpen(false);
@@ -5513,18 +5517,87 @@ function GuestNameModal({ initialName, onClose, onSave }: { initialName: string;
   </Modal>;
 }
 
+/** Six separate digit boxes: typing moves to the next box, Backspace goes back, pasting or autofill fills them all. */
+function OtpInput({ value, onChange, onComplete, disabled, invalid, resetSignal }: { value: string; onChange: (next: string) => void; onComplete: (code: string) => void; disabled?: boolean; invalid?: boolean; resetSignal: number }) {
+  const refs = useRef<Array<HTMLInputElement | null>>([]);
+  const digits = Array.from({ length: 6 }, (_, index) => value[index] || "");
+  const focusBox = (index: number) => { const el = refs.current[Math.max(0, Math.min(5, index))]; if (el) { el.focus({ preventScroll: true }); el.select(); } };
+  const commit = (next: string) => { onChange(next); if (next.length === 6) onComplete(next); };
+  // Focus after the sheet finished sliding in, so the keyboard and the animation never fight each other.
+  useEffect(() => {
+    const timer = window.setTimeout(() => focusBox(Math.min(value.length, 5)), window.innerWidth <= 720 ? 360 : 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetSignal]);
+  const fill = (start: number, raw: string) => {
+    const incoming = raw.replace(/\D/g, "");
+    if (!incoming) return;
+    const next = (value.slice(0, start) + incoming).slice(0, 6);
+    commit(next);
+    window.requestAnimationFrame(() => focusBox(next.length >= 6 ? 5 : next.length));
+  };
+  return <div className={`otp-row${invalid ? " has-error" : ""}`} role="group" aria-label="Six-digit verification code">
+    {digits.map((digit, index) => <input
+      key={index}
+      ref={(el) => { refs.current[index] = el; }}
+      className={`otp-box${digit ? " filled" : ""}`}
+      value={digit}
+      inputMode="numeric"
+      pattern="[0-9]*"
+      autoComplete={index === 0 ? "one-time-code" : "off"}
+      maxLength={6}
+      disabled={disabled}
+      aria-label={`Digit ${index + 1}`}
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => {
+        const typed = event.target.value.replace(/\D/g, "");
+        if (!typed) { commit(value.slice(0, index) + value.slice(index + 1)); return; }
+        fill(index, typed);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Backspace" && !digit && index > 0) { event.preventDefault(); commit(value.slice(0, index - 1) + value.slice(index)); focusBox(index - 1); }
+        else if (event.key === "ArrowLeft") { event.preventDefault(); focusBox(index - 1); }
+        else if (event.key === "ArrowRight") { event.preventDefault(); focusBox(index + 1); }
+      }}
+      onPaste={(event) => { event.preventDefault(); fill(0, event.clipboardData.getData("text")); }}
+    />)}
+  </div>;
+}
+
+type AuthStep = "choose" | "email" | "code" | "profile";
+
 function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => void; onAuthenticated: (user: User, token: string) => void; currentName?: string }) {
+  // Someone who has signed in on this device before sees "Continue with email"; a first-timer sees "Create account with email".
+  const [knownEmail] = useState(() => getKnownEmail());
+  const returning = Boolean(knownEmail);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [emailMode, setEmailMode] = useState(false);
-  const [verifyStep, setVerifyStep] = useState(false);
+  const [step, setStep] = useState<AuthStep>("choose");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(knownEmail);
   const [code, setCode] = useState("");
+  const [codeInvalid, setCodeInvalid] = useState(false);
+  const [codeReset, setCodeReset] = useState(0);
+  const [ticket, setTicket] = useState("");
+  const [resendIn, setResendIn] = useState(0);
   const [signupPhotoData, setSignupPhotoData] = useState("");
   const [signupPhotoPreview, setSignupPhotoPreview] = useState("");
   const signupPhotoRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const emailValid = /^\S+@\S+\.\S+$/.test(email.trim());
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = window.setTimeout(() => setResendIn((value) => value - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendIn]);
+  // Focus the email box once the sheet has finished sliding in (no keyboard/animation fight on phones).
+  useEffect(() => {
+    if (step !== "email") return;
+    const timer = window.setTimeout(() => emailRef.current?.focus({ preventScroll: true }), window.innerWidth <= 720 ? 360 : 60);
+    return () => window.clearTimeout(timer);
+  }, [step]);
 
   async function chooseSignupPhoto(file?: File) {
     if (!file) return;
@@ -5551,22 +5624,53 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
 
   async function requestCode(event?: FormEvent) {
     event?.preventDefault();
-    if (busy) return;
+    if (busy || !emailValid) return;
     setBusy(true); setError("");
     try {
-      await api.requestEmailCode(firstName.trim(), lastName.trim(), email.trim());
-      setVerifyStep(true);
+      await api.requestEmailCode(email.trim());
+      setCode(""); setCodeInvalid(false); setCodeReset((value) => value + 1); setResendIn(45);
+      setStep("code");
       window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Verification code sent. Check your inbox." } }));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not send the verification code."); }
     finally { setBusy(false); }
   }
 
-  async function verifyCode(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
+  async function resendCode() {
+    if (busy || resendIn > 0) return;
     setBusy(true); setError("");
     try {
-      const result = await api.verifyEmailCode(firstName.trim(), lastName.trim(), email.trim(), code.trim());
+      await api.requestEmailCode(email.trim());
+      setCode(""); setCodeInvalid(false); setCodeReset((value) => value + 1); setResendIn(45);
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new code has been sent." } }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resend the code."); }
+    finally { setBusy(false); }
+  }
+
+  async function verifyCode(fullCode: string) {
+    if (busy || fullCode.length !== 6) return;
+    setBusy(true); setError(""); setCodeInvalid(false);
+    try {
+      const result = await api.verifyEmailCode(email.trim(), fullCode);
+      if ("needsProfile" in result) {
+        // First time with this email: the code is correct, now ask for the name (and an optional photo).
+        setTicket(result.ticket); setStep("profile");
+      } else {
+        // Existing account: names, photo and meetings come from the account itself.
+        onAuthenticated(result.user, result.token);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not verify your email.");
+      setCodeInvalid(true); setCode(""); setCodeReset((value) => value + 1);
+    }
+    finally { setBusy(false); }
+  }
+
+  async function finishProfile(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !firstName.trim() || !lastName.trim()) return;
+    setBusy(true); setError("");
+    try {
+      const result = await api.completeEmailSignup(email.trim(), ticket, firstName.trim(), lastName.trim());
       let authenticatedUser = result.user;
       if (signupPhotoData) {
         try {
@@ -5576,43 +5680,52 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
         }
       }
       onAuthenticated(authenticatedUser, result.token);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not verify your email."); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create your account."); }
     finally { setBusy(false); }
   }
 
-  const signupForm = !currentName && emailMode && !verifyStep;
-  return <Modal onClose={onClose} wide={false} closable={!(emailMode && !currentName)}>
-    <div className={`auth-modal-content ${!currentName && emailMode ? "guest-modal-content auth-signup-mode" : ""}`}>{signupForm ? <div className="signup-avatar-slot">
+  const showEmailFlow = !currentName && step !== "choose";
+  const heading = currentName ? "Change account" : step === "code" ? "Check your email" : step === "profile" ? "One last step" : step === "email" ? (returning ? "Continue with email" : "Create your account") : "Good to have you here.";
+  const subtitle = currentName ? "Choose another Google account to switch. Closing this keeps your current account active."
+    : step === "code" ? `We sent a six-digit code to ${email.trim()}. It expires in 10 minutes.`
+    : step === "profile" ? "Tell us your name. A profile photo is optional."
+    : step === "email" ? "Enter your email address and we will send you a six-digit code."
+    : "Continue with Google, or use your email address.";
+  return <Modal onClose={onClose} wide={false} closable={!currentName ? step !== "profile" : true}>
+    <div className={`auth-modal-content ${showEmailFlow ? "guest-modal-content auth-signup-mode" : ""}`}>{step === "profile" && showEmailFlow ? <div className="signup-avatar-slot">
       <button type="button" className="signup-avatar-button" onClick={() => signupPhotoRef.current?.click()} aria-label={signupPhotoPreview ? "Change profile photo" : "Add profile photo"}>
         {signupPhotoPreview || firstName.trim() ? <ProfilePhoto key={signupPhotoPreview ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={signupPhotoPreview || undefined} name={firstName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
         <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
       </button>
       <input ref={signupPhotoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void chooseSignupPhoto(file); }}/>
-    </div> : <span className="modal-brand-icon"><BrandLogo/></span>}<p className="section-overline">WELCOME TO MEET ENIHAKOLE</p><h2>{currentName ? "Change account" : verifyStep ? "Check your email" : "Good to have you here."}</h2><p className="modal-subtitle">{currentName ? "Choose another Google account to switch. Closing this keeps your current account active." : verifyStep ? `We sent a six-digit verification code to ${email}. It expires in 10 minutes.` : "Continue with Google first, or create an account using your first name, last name, and email address."}</p>
-      {!currentName && emailMode ? <form className="form-stack auth-email-form" onSubmit={(event) => void (verifyStep ? verifyCode(event) : requestCode(event))}>
-        {!verifyStep ? <>
+    </div> : <span className="modal-brand-icon"><BrandLogo/></span>}<p className="section-overline">WELCOME TO MEET ENIHAKOLE</p><h2>{heading}</h2><p className="modal-subtitle">{subtitle}</p>
+      {showEmailFlow ? <form className="form-stack auth-email-form" onSubmit={(event) => void (step === "email" ? requestCode(event) : step === "profile" ? finishProfile(event) : (event.preventDefault(), verifyCode(code)))} noValidate>
+        {step === "email" && <>
+          <label><span>Email address</span><input ref={emailRef} type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="send" placeholder="you@example.com" maxLength={254}/></label>
+          <button type="submit" className="button button-primary button-full" disabled={busy || !emailValid}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending code…</> : <><Mail size={16}/> Send code</>}</button>
+          <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("choose"); setError(""); }}>Back</button>
+        </>}
+        {step === "code" && <>
+          <OtpInput value={code} onChange={(next) => { setCode(next); setCodeInvalid(false); }} onComplete={(full) => void verifyCode(full)} disabled={busy} invalid={codeInvalid} resetSignal={codeReset}/>
+          <button type="submit" className="button button-primary button-full" disabled={busy || code.length !== 6}>{busy ? <><LoaderCircle size={16} className="spin"/> Verifying…</> : "Verify"}</button>
+          <button type="button" className="text-action centered-action" disabled={busy || resendIn > 0} onClick={() => void resendCode()}>{resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}</button>
+          <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("email"); setCode(""); setError(""); }}>Change email</button>
+        </>}
+        {step === "profile" && <>
           <div className="guest-modal-fields auth-signup-fields">
-          <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="given-name" placeholder="First name" maxLength={40} required/></label>
-          <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" placeholder="Last name" maxLength={40} required/></label>
-          <label className="auth-field-wide"><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="you@example.com" maxLength={254} required/></label>
+            <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="given-name" placeholder="First name" maxLength={40}/></label>
+            <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" placeholder="Last name" maxLength={40}/></label>
           </div>
-          <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim() || !email.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Sending code…</> : <><Mail size={16}/> Send verification code</>}</button>
-          <button type="button" className="guest-continue-button auth-continue-email" disabled={busy || !/^\S+@\S+\.\S+$/.test(email.trim())} onClick={() => void requestCode()}><LogIn size={17}/><span>Continue with email</span></button>
-          <p className="auth-continue-hint">Already have an account? Enter just your email and continue.</p>
-        </> : <>
-          <label><span>Six-digit verification code</span><input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="000000" maxLength={6} required autoFocus/></label>
-          <button type="submit" className="button button-primary button-full" disabled={busy || code.length !== 6}>{busy ? <><LoaderCircle size={16} className="spin"/> Verifying…</> : (firstName.trim() && lastName.trim() ? "Verify and create account" : "Verify and continue")}</button>
-          <button type="button" className="text-action centered-action" onClick={() => { setVerifyStep(false); setCode(""); setError(""); }}>Change email or names</button>
-          <button type="button" className="text-action centered-action" disabled={busy} onClick={() => void api.requestEmailCode(firstName.trim(), lastName.trim(), email.trim()).then(() => window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new code has been sent." } }))).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not resend the code."))}>Resend code</button>
+          <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Creating account…</> : "Create account"}</button>
         </>}
         {error && <div className="inline-error" role="alert">{error}</div>}
       </form> : <div className="form-stack">
         <GoogleContinueButton onCredential={(credential) => void handleCredential(credential)}/>
         {busy && <div className="auth-busy"><LoaderCircle size={16} className="spin"/> Logging you in…</div>}
         {error && <div className="inline-error" role="alert">{error}</div>}
-        {!currentName && <><div className="guest-access-divider"><span>OR</span></div><button type="button" className="guest-continue-button" onClick={() => { setEmailMode(true); setError(""); }}><Mail size={17}/><span>Create account with email</span></button></>}
+        {!currentName && <><div className="guest-access-divider"><span>OR</span></div><button type="button" className="guest-continue-button" onClick={() => { setStep("email"); setError(""); }}><Mail size={17}/><span>{returning ? "Continue with email" : "Create account with email"}</span></button></>}
       </div>}
-      <p className="auth-legal"><ShieldCheck size={13}/> Your account lets you join, schedule and manage meetings. A profile photo is optional.</p>
+      <p className="auth-legal"><ShieldCheck size={13}/> Join, schedule and manage meetings. A profile photo is optional.</p>
     </div>
   </Modal>;
 }
@@ -5864,38 +5977,53 @@ function Modal({ children, onClose, wide = true, solidTop = false, closable = fa
     return () => { document.removeEventListener("keydown", onKeyDown); document.body.classList.remove("modal-open"); cancelAnimationFrame(frame.current); };
   }, []);
 
-  // Phones: lift the sheet above the on-screen keyboard and keep the field being typed in visible.
+  // Phones: while the on-screen keyboard is open, pin the sheet to the *visible* area (visual viewport) with CSS variables and
+  // a single class instead of changing padding/max-height on every viewport event. Pinning (rather than reacting to the
+  // viewport offset) removes the feedback loop that made sheets shake, and no smooth scrolling is used on focus.
   useEffect(() => {
     const viewport = window.visualViewport;
-    if (!viewport) return;
-    let raf = 0; let scrollTimer = 0;
-    const isField = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.matches("input:not([type=file]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable='true']");
-    const apply = () => {
-      const backdrop = backdropRef.current; const panel = panelRef.current;
-      if (!backdrop || !panel) return;
-      const focused = document.activeElement;
-      const inside = isField(focused) && panel.contains(focused);
-      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      const lift = window.innerWidth <= 720 && inside && inset > 90 ? Math.round(inset) : 0;
-      backdrop.style.paddingBottom = lift ? `${lift}px` : "";
-      panel.style.maxHeight = lift ? `${Math.max(240, viewport.height - 12)}px` : "";
-      if (lift && inside) {
-        window.clearTimeout(scrollTimer);
-        scrollTimer = window.setTimeout(() => { (document.activeElement as HTMLElement | null)?.scrollIntoView({ block: "center", behavior: "smooth" }); }, 120);
-      }
+    const backdrop = backdropRef.current; const panel = panelRef.current;
+    if (!viewport || !backdrop || !panel) return;
+    let raf = 0; let settleTimer = 0; let blurTimer = 0; let lastTop = -1; let lastHeight = -1; let pinned = false;
+    const isField = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.matches("input:not([type=file]):not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select, [contenteditable='true']");
+    const unpin = () => {
+      if (!pinned) return;
+      pinned = false; lastTop = -1; lastHeight = -1;
+      backdrop.classList.remove("modal-kb");
+      backdrop.style.removeProperty("--vv-top"); backdrop.style.removeProperty("--vv-h");
     };
-    const schedule = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(apply); };
-    const onFocusOut = () => window.setTimeout(schedule, 160);
-    viewport.addEventListener("resize", schedule, { passive: true });
+    const revealField = () => {
+      const field = document.activeElement;
+      if (!pinned || !isField(field) || !panel.contains(field)) return;
+      const scroller = field.closest<HTMLElement>(".auth-modal-content, .schedule-modal-content, .modal-scroll-body, .mic-modal-body") || panel;
+      const f = field.getBoundingClientRect(); const s = scroller.getBoundingClientRect();
+      const margin = 18;
+      if (f.bottom > s.bottom - margin) scroller.scrollTop += f.bottom - (s.bottom - margin);
+      else if (f.top < s.top + margin) scroller.scrollTop -= (s.top + margin) - f.top;
+    };
+    const apply = () => {
+      raf = 0;
+      const focused = document.activeElement;
+      const typing = window.innerWidth <= 720 && isField(focused) && panel.contains(focused);
+      const covered = window.innerHeight - viewport.height;
+      if (!typing || covered < 90 || viewport.scale > 1.02) { unpin(); return; }
+      const top = Math.round(viewport.offsetTop); const height = Math.round(viewport.height);
+      if (!pinned) { pinned = true; backdrop.classList.add("modal-kb"); }
+      if (top !== lastTop) { lastTop = top; backdrop.style.setProperty("--vv-top", `${top}px`); }
+      if (height !== lastHeight) { lastHeight = height; backdrop.style.setProperty("--vv-h", `${height}px`); }
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    const settle = () => { schedule(); window.clearTimeout(settleTimer); settleTimer = window.setTimeout(() => { apply(); revealField(); }, 200); };
+    const onFocusOut = () => { window.clearTimeout(blurTimer); blurTimer = window.setTimeout(schedule, 180); };
+    viewport.addEventListener("resize", settle, { passive: true });
     viewport.addEventListener("scroll", schedule, { passive: true });
-    document.addEventListener("focusin", schedule);
+    document.addEventListener("focusin", settle);
     document.addEventListener("focusout", onFocusOut);
     return () => {
-      cancelAnimationFrame(raf); window.clearTimeout(scrollTimer);
-      viewport.removeEventListener("resize", schedule); viewport.removeEventListener("scroll", schedule);
-      document.removeEventListener("focusin", schedule); document.removeEventListener("focusout", onFocusOut);
-      if (backdropRef.current) backdropRef.current.style.paddingBottom = "";
-      if (panelRef.current) panelRef.current.style.maxHeight = "";
+      cancelAnimationFrame(raf); window.clearTimeout(settleTimer); window.clearTimeout(blurTimer);
+      viewport.removeEventListener("resize", settle); viewport.removeEventListener("scroll", schedule);
+      document.removeEventListener("focusin", settle); document.removeEventListener("focusout", onFocusOut);
+      unpin();
     };
   }, []);
 

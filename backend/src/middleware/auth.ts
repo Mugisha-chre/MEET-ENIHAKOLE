@@ -29,7 +29,7 @@ function jwtSecret(): string {
 }
 
 export function signAccessToken(payload: AuthPayload, sessionId?: string): string {
-  return jwt.sign({ ...payload, sid: sessionId }, jwtSecret(), { subject: payload.userId, expiresIn: "7d", issuer: "meet-enihakole" });
+  return jwt.sign({ ...payload, sid: sessionId }, jwtSecret(), { subject: payload.userId, expiresIn: "3650d", issuer: "meet-enihakole" });
 }
 
 export function signGuestAccessToken(input: { guestId: string; displayName: string; meetingSlug: string }): string {

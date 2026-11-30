@@ -22,6 +22,17 @@ export function saveAuthToken(token: string): void {
   localStorage.setItem(AUTH_KEY, token);
   sessionStorage.removeItem(GUEST_AUTH_KEY);
   sessionStorage.removeItem(GUEST_PROFILE_KEY);
+  // Ask the browser not to evict the sign-in: people stay signed in until they log out themselves.
+  try { void navigator.storage?.persist?.(); } catch { /* Best effort. */ }
+}
+
+const KNOWN_EMAIL_KEY = "meet-enihakole-known-email";
+/** Email of the last account that signed in on this device. Survives logout so the sheet offers "Continue with email". */
+export function getKnownEmail(): string {
+  try { return localStorage.getItem(KNOWN_EMAIL_KEY) || ""; } catch { return ""; }
+}
+export function rememberKnownEmail(email: string): void {
+  try { if (email) localStorage.setItem(KNOWN_EMAIL_KEY, email.trim().toLowerCase()); } catch { /* Best effort. */ }
 }
 
 export function saveGuestAuthToken(token: string, profile: { guestId: string; displayName: string; meetingSlug: string }): void {
@@ -146,11 +157,13 @@ function request<T>(path: string, init: RequestInit = {}, accessToken?: string):
 export const api = {
   googleSignIn: (credential: string) =>
     request<{ token: string; user: User }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }),
-  requestEmailCode: (firstName: string, lastName: string, email: string) =>
-    request<{ success: boolean; expiresInSeconds: number; message: string }>("/auth/register/request-code", { method: "POST", body: JSON.stringify({ firstName, lastName, email }) }),
-  verifyEmailCode: (firstName: string, lastName: string, email: string, code: string) =>
-    request<{ token: string; user: User }>("/auth/register/verify-code", { method: "POST", body: JSON.stringify({ firstName, lastName, email, code }) }),
-  me: () => request<{ user: User }>("/auth/me"),
+  requestEmailCode: (email: string) =>
+    request<{ success: boolean; isNewUser: boolean; expiresInSeconds: number; message: string }>("/auth/register/request-code", { method: "POST", body: JSON.stringify({ email }) }),
+  verifyEmailCode: (email: string, code: string) =>
+    request<{ token: string; user: User; isNewUser?: boolean } | { needsProfile: true; ticket: string }>("/auth/register/verify-code", { method: "POST", body: JSON.stringify({ email, code }) }),
+  completeEmailSignup: (email: string, ticket: string, firstName: string, lastName: string) =>
+    request<{ token: string; user: User; isNewUser: boolean }>("/auth/register/complete", { method: "POST", body: JSON.stringify({ email, ticket, firstName, lastName }) }),
+  me: () => request<{ user: User; token?: string }>("/auth/me"),
   updateProfile: (firstName: string, lastName: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ firstName, lastName }) }),
   uploadProfilePicture: (dataUrl: string, accessToken?: string) => request<{ user: User }>("/auth/profile-picture", { method: "POST", body: JSON.stringify({ dataUrl }) }, accessToken),
   sessionHeartbeat: () => request<{ success: boolean }>("/auth/session-heartbeat", { method: "POST" }),

@@ -4628,3 +4628,26 @@ html.keyboard-visible .messages-modal, html.keyboard-visible .messages-composer 
   body { min-height: 100dvh; }
 }
 .app-shell, .main-shell { contain: style; }
+
+/* ===== Email sign-in: six-digit code boxes ===== */
+.otp-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 18px 0 8px; }
+.otp-row .otp-box, .auth-email-form .otp-row .otp-box { width: 100%; min-width: 0; height: auto; aspect-ratio: 1 / 1.18; padding: 0; text-align: center; font-size: 24px !important; font-weight: 800; line-height: 1; border-radius: 14px; border: 1.5px solid rgba(208,174,186,.3); color: #fff4f6; background: rgba(255,255,255,.05); caret-color: #d6a0b2; outline: none; -webkit-appearance: none; appearance: none; touch-action: manipulation; transition: border-color .12s ease, box-shadow .12s ease, background-color .12s ease; }
+:root:not([data-theme="light"]) .auth-email-form .otp-row .otp-box { color: #fff4f6; background: rgba(255,255,255,.05); border-color: rgba(208,174,186,.3); }
+:root:not([data-theme="light"]) .auth-email-form .otp-row .otp-box.filled { border-color: rgba(222,120,150,.55); background: rgba(143,33,65,.16); }
+:root:not([data-theme="light"]) .auth-email-form .otp-row .otp-box:focus { border-color: #d6a0b2; box-shadow: 0 0 0 3px rgba(214,160,178,.16); }
+:root[data-theme="light"] .auth-email-form .otp-row .otp-box { color: #452a36; background: #fff8f7; border-color: #e8d9dc; caret-color: #8f2141; }
+:root[data-theme="light"] .auth-email-form .otp-row .otp-box.filled { border-color: #c98a9d; background: #fbeef1; }
+:root[data-theme="light"] .auth-email-form .otp-row .otp-box:focus { border-color: #8f2141; box-shadow: 0 0 0 3px rgba(143,33,65,.12); }
+.otp-row.has-error .otp-box, :root .auth-email-form .otp-row.has-error .otp-box { border-color: #c85060; animation: otp-shake .32s ease both; }
+.otp-row .otp-box:disabled { opacity: .7; }
+@keyframes otp-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@media (max-width: 380px) { .otp-row { gap: 6px; } .otp-row .otp-box, .auth-email-form .otp-row .otp-box { font-size: 21px !important; border-radius: 12px; } }
+.auth-email-form .text-action:disabled { opacity: .55; cursor: default; }
+
+/* ===== Sheets and the on-screen keyboard =====
+   While a field is focused and the keyboard is open, the sheet is pinned to the visible area (see Modal): no blur, no
+   transitions, no padding changes, so nothing can shake while typing. */
+.modal-backdrop.modal-kb { position: fixed; inset: auto; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto; height: var(--vv-h, 100dvh); padding: 0 !important; align-items: flex-end; overflow: hidden; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; transition: none; }
+.modal-backdrop.modal-kb .modal-panel { max-height: calc(var(--vv-h, 100dvh) - 8px); padding-bottom: 0; animation: none; }
+.modal-panel, .modal-backdrop { -webkit-tap-highlight-color: transparent; }
+.modal-panel input, .modal-panel textarea, .modal-panel select { touch-action: manipulation; scroll-margin: 0; }

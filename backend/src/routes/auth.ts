@@ -8,6 +8,7 @@ import { UserSession } from "../models/UserSession.js";
 import { PlatformEvent } from "../models/PlatformEvent.js";
 import { EmailVerification } from "../models/EmailVerification.js";
 import crypto from "node:crypto";
+import { sendEmail, verificationEmail, welcomeBackEmail, welcomeEmail } from "../lib/authEmail.js";
 
 const router = Router();
 // Email verification is independently rate-limited even when the optional
@@ -47,30 +48,21 @@ function emailCodeHash(email: string, code: string): string {
   if (secret.length < 32) throw new Error("EMAIL_CODE_SECRET or a 32-character JWT_SECRET must be configured.");
   return crypto.createHmac("sha256", secret).update(`${email.toLowerCase()}:${code}`).digest("hex");
 }
-async function deliverEmailCode(email: string, firstName: string, code: string): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const from = process.env.EMAIL_FROM?.trim();
-  if (!apiKey || !from) throw new Error("Email registration is not configured. Add RESEND_API_KEY and EMAIL_FROM to the backend environment.");
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from,
-      to: [email],
-      subject: "Your MEET ENIHAKOLE verification code",
-      html: `<div style="font-family:Arial,sans-serif;color:#3b2630;max-width:520px;margin:auto;padding:28px"><h2 style="color:#8f2141">Welcome to MEET ENIHAKOLE</h2><p>Hello ${firstName.replace(/[&<>"']/g, "")},</p><p>Use this code to verify your email and finish creating your account:</p><p style="font-size:30px;font-weight:700;letter-spacing:8px;padding:18px;background:#f8eff0;border-radius:12px;text-align:center">${code}</p><p>This code expires in 10 minutes. If you did not request it, you can ignore this email.</p></div>`,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({})) as { message?: string };
-    throw new Error(data.message || "The verification email could not be delivered.");
-  }
+async function deliverEmailCode(email: string, firstName: string, code: string, existingAccount: boolean): Promise<void> {
+  await sendEmail(email, verificationEmail({ firstName, code, existingAccount }));
 }
+const firstNameOf = (displayName: string) => String(displayName || "").trim().split(/\s+/)[0] || "";
+// Welcome / welcome-back emails are a courtesy: they never block or fail a login.
+function sendCourtesyEmail(email: string, message: { subject: string; html: string; text: string }) {
+  void sendEmail(email, message).catch((error) => console.error("[auth/email] courtesy email failed", error instanceof Error ? error.message : error));
+}
+// Signed-in users stay signed in until they log out themselves: sessions and tokens last ten years.
+const SESSION_LIFETIME_MS = 3650 * 24 * 60 * 60_000;
+const ticketHash = (ticket: string) => crypto.createHash("sha256").update(ticket).digest("hex");
 async function issueEmailSession(user: any, req: any) {
   const profile = publicUser(user);
   const sessionId = crypto.randomUUID();
-  await UserSession.create({ sessionId, user: user._id, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000), userAgent: String(req.headers["user-agent"] || "").slice(0, 300) });
+  await UserSession.create({ sessionId, user: user._id, expiresAt: new Date(Date.now() + SESSION_LIFETIME_MS), userAgent: String(req.headers["user-agent"] || "").slice(0, 300) });
   const token = signAccessToken({ userId: profile.id, email: profile.email, displayName: profile.displayName, picture: profile.picture, platformRole: user.platformRole === "system_admin" ? "system_admin" : "member", sessionId }, sessionId);
   return { token, user: profile };
 }
@@ -100,20 +92,19 @@ function safePicture(value: unknown): string {
 
 router.post("/register/request-code", emailCodeRequestLimiter, async (req, res) => {
   const parsed = emailRequestSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter a valid first name, last name, and email address." });
+  if (!parsed.success) return res.status(400).json({ error: "Enter a valid email address." });
   const email = parsed.data.email.toLowerCase();
   try {
     const existing = await User.findOne({ email }).select("accountStatus displayName").lean();
     if (existing?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
-    if (!existing && (!parsed.data.firstName || !parsed.data.lastName)) return res.status(404).json({ error: "No account was found for this email. Enter your first and last name to create one." });
-    const greetingName = parsed.data.firstName || String(existing?.displayName || "").trim().split(/\s+/)[0] || "there";
+    const greetingName = firstNameOf(String(existing?.displayName || "")) || "there";
     const recent = await EmailVerification.findOne({ email }).select("sentAt").lean();
     if (recent?.sentAt && Date.now() - new Date(recent.sentAt).getTime() < 45_000) return res.status(429).json({ error: "A code was sent recently. Check your inbox before requesting another." });
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     const codeHash = emailCodeHash(email, code);
-    await EmailVerification.findOneAndUpdate({ email }, { $set: { email, codeHash, firstName: greetingName, lastName: parsed.data.lastName || "-", expiresAt: new Date(Date.now() + 10 * 60_000), attempts: 0, sentAt: new Date() } }, { upsert: true, new: true, setDefaultsOnInsert: true });
-    await deliverEmailCode(email, greetingName, code);
-    return res.json({ success: true, expiresInSeconds: 600, message: "A six-digit verification code has been sent to your email." });
+    await EmailVerification.findOneAndUpdate({ email }, { $set: { email, codeHash, firstName: greetingName, lastName: "-", expiresAt: new Date(Date.now() + 10 * 60_000), attempts: 0, sentAt: new Date() }, $unset: { ticketHash: "", verifiedAt: "" } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    await deliverEmailCode(email, greetingName, code, Boolean(existing));
+    return res.json({ success: true, isNewUser: !existing, expiresInSeconds: 600, message: "A six-digit verification code has been sent to your email." });
   } catch (error) {
     console.error("[auth/register/request-code] failed", error instanceof Error ? error.message : error);
     return res.status(503).json({ error: error instanceof Error ? error.message : "Could not send your verification code. Please try again." });
@@ -122,7 +113,7 @@ router.post("/register/request-code", emailCodeRequestLimiter, async (req, res) 
 
 router.post("/register/verify-code", emailCodeVerifyLimiter, async (req, res) => {
   const parsed = emailVerifySchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter the email address, names, and six-digit code." });
+  if (!parsed.success) return res.status(400).json({ error: "Enter the email address and the six-digit code." });
   const email = parsed.data.email.toLowerCase();
   try {
     const challenge = await EmailVerification.findOne({ email, expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } });
@@ -134,20 +125,62 @@ router.post("/register/verify-code", emailCodeVerifyLimiter, async (req, res) =>
       await challenge.save();
       return res.status(401).json({ error: "That verification code is incorrect. Check the email and try again." });
     }
-    let user = await User.findOne({ email });
+    const user = await User.findOne({ email });
     if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
-    if (!user && (!parsed.data.firstName || !parsed.data.lastName)) return res.status(404).json({ error: "No account was found for this email. Enter your first and last name to create one." });
     if (!user) {
-      const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
-      user = await User.create({ email, displayName, picture: "", platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" });
+      // Code is correct but no account exists yet: hand back a one-time ticket so the person can finish setting up
+      // (first name, last name, optional photo) without having to verify again.
+      const ticket = crypto.randomBytes(32).toString("hex");
+      challenge.ticketHash = ticketHash(ticket);
+      challenge.verifiedAt = new Date();
+      challenge.expiresAt = new Date(Date.now() + 20 * 60_000);
+      await challenge.save();
+      return res.json({ needsProfile: true, ticket });
     }
     await EmailVerification.deleteOne({ _id: challenge._id });
     const result = await issueEmailSession(user, req);
     void PlatformEvent.create({ category: "auth", action: "email_verified_login", actorId: result.user.id, actorName: result.user.displayName, path: "/api/auth/register/verify-code" }).catch(() => undefined);
-    return res.json(result);
+    sendCourtesyEmail(email, welcomeBackEmail({ firstName: firstNameOf(result.user.displayName) }));
+    return res.json({ ...result, isNewUser: false });
   } catch (error) {
     console.error("[auth/register/verify-code] failed", error instanceof Error ? error.message : error);
     return res.status(500).json({ error: "Could not verify your account. Please try again." });
+  }
+});
+
+const completeSchema = z.object({
+  email: z.string().trim().email().max(254),
+  ticket: z.string().trim().regex(/^[a-f0-9]{64}$/),
+  firstName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
+  lastName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
+});
+router.post("/register/complete", emailCodeVerifyLimiter, async (req, res) => {
+  const parsed = completeSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Enter your first name and last name." });
+  const email = parsed.data.email.toLowerCase();
+  try {
+    const challenge = await EmailVerification.findOne({ email, expiresAt: { $gt: new Date() } });
+    const stored = challenge?.ticketHash ? Buffer.from(challenge.ticketHash, "hex") : null;
+    const supplied = Buffer.from(ticketHash(parsed.data.ticket), "hex");
+    if (!challenge || !stored || stored.length !== supplied.length || !crypto.timingSafeEqual(stored, supplied)) {
+      return res.status(400).json({ error: "Your verification expired. Please request a new code." });
+    }
+    let user = await User.findOne({ email });
+    if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
+    let isNewUser = false;
+    if (!user) {
+      const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+      user = await User.create({ email, displayName, picture: "", platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" });
+      isNewUser = true;
+    }
+    await EmailVerification.deleteOne({ _id: challenge._id });
+    const result = await issueEmailSession(user, req);
+    void PlatformEvent.create({ category: "auth", action: isNewUser ? "email_account_created" : "email_verified_login", actorId: result.user.id, actorName: result.user.displayName, path: "/api/auth/register/complete" }).catch(() => undefined);
+    sendCourtesyEmail(email, isNewUser ? welcomeEmail({ firstName: firstNameOf(result.user.displayName) }) : welcomeBackEmail({ firstName: firstNameOf(result.user.displayName) }));
+    return res.json({ ...result, isNewUser });
+  } catch (error) {
+    console.error("[auth/register/complete] failed", error instanceof Error ? error.message : error);
+    return res.status(500).json({ error: "Could not finish creating your account. Please try again." });
   }
 });
 
@@ -181,10 +214,11 @@ router.post("/google", async (req, res) => {
       await user.save();
     } else {
       user = await User.create({ googleId: payload.sub, email, displayName, picture, platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" });
+      sendCourtesyEmail(email, welcomeEmail({ firstName: firstNameOf(displayName) }));
     }
     const profile = publicUser(user);
     const sessionId = crypto.randomUUID();
-    await UserSession.create({ sessionId, user: user._id, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000), userAgent: String(req.headers["user-agent"] || "").slice(0, 300) });
+    await UserSession.create({ sessionId, user: user._id, expiresAt: new Date(Date.now() + SESSION_LIFETIME_MS), userAgent: String(req.headers["user-agent"] || "").slice(0, 300) });
     const token = signAccessToken({ userId: profile.id, email: profile.email, displayName: profile.displayName, picture: profile.picture, platformRole: user.platformRole === "system_admin" ? "system_admin" : "member", sessionId }, sessionId);
     void PlatformEvent.create({ category: "auth", action: "google_login", actorId: profile.id, actorName: profile.displayName, path: "/api/auth/google" }).catch(() => undefined);
     return res.json({ token, user: profile });
@@ -198,7 +232,17 @@ router.get("/me", optionalAuth, requireRegisteredAuth, requireAuth, async (req, 
   const user = await User.findById(req.auth!.userId).select("displayName email picture platformRole canCreateMeetings").lean();
   if (!user) return res.status(401).json({ error: "Your account is no longer available." });
   const isAdmin = user.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(user.email);
-  return res.json({ user: { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin) } });
+  const profile = { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin) };
+  // Keep people signed in until they log out: every app start extends the session and hands back a fresh long-lived token.
+  let token: string | undefined;
+  const sessionId = req.auth!.sessionId;
+  if (sessionId) {
+    try {
+      await UserSession.updateOne({ sessionId, user: req.auth!.userId, revokedAt: null }, { $set: { expiresAt: new Date(Date.now() + SESSION_LIFETIME_MS), lastSeenAt: new Date() } });
+      token = signAccessToken({ userId: profile.id, email: profile.email, displayName: profile.displayName, picture: profile.picture, platformRole: user.platformRole === "system_admin" ? "system_admin" : "member", sessionId }, sessionId);
+    } catch { /* The existing token keeps working. */ }
+  }
+  return res.json({ user: profile, token });
 });
 
 
