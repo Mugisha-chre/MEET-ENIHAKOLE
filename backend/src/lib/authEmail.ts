@@ -64,13 +64,13 @@ const button = (href: string, label: string) => `<table role="presentation" widt
 export function signInLinkEmail(input: { firstName: string; url: string; existingAccount: boolean }): { subject: string; html: string; text: string } {
   const name = esc(input.firstName || "there");
   const body = input.existingAccount
-    ? `${h1(`Welcome back, ${name}`)}${p("Tap the button below to sign in to your account. No code to type.", "text-align:center;")}`
-    : `${h1("Welcome to MEET ENIHAKOLE")}${p(name === "there" ? "Hello," : `Hello ${name},`)}${p("Tap the button below to verify your email and finish creating your account.")}`;
+    ? `${h1(`Welcome back, ${name}`)}${p("Click the activation link below to sign in. No code to type.", "text-align:center;")}`
+    : `${h1("Welcome to MEET ENIHAKOLE")}${p(name === "there" ? "Hello," : `Hello ${name},`)}${p("Click the activation link below to verify your email and finish creating your account.")}`;
   const fallback = p(`Button not working? Copy and paste this link into your browser:<br/><span style="word-break:break-all;font-size:12px;color:${MUTED};">${esc(input.url)}</span>`, `font-size:13px;color:${MUTED};text-align:center;margin-top:14px;`);
   const tail = p("This link expires in 15 minutes and works once. If you did not request it, you can safely ignore this email.", `font-size:13px;color:${MUTED};text-align:center;`);
   return {
-    subject: input.existingAccount ? "Sign in to MEET ENIHAKOLE" : "Verify your email for MEET ENIHAKOLE",
-    html: shell({ preheader: "Tap to sign in. The link expires in 15 minutes.", title: "Your sign-in link", bodyHtml: body + button(input.url, input.existingAccount ? "Sign in" : "Verify email") + fallback + tail }),
+    subject: input.existingAccount ? "Sign in to MEET ENIHAKOLE" : "Activate your MEET ENIHAKOLE account",
+    html: shell({ preheader: "Click the activation link. It expires in 15 minutes.", title: "Your activation link", bodyHtml: body + button(input.url, input.existingAccount ? "Sign in" : "Activate account") + fallback + tail }),
     text: `${input.existingAccount ? "Sign in to" : "Verify your email for"} MEET ENIHAKOLE: ${input.url}\n\nThis link expires in 15 minutes and works once. If you did not request it, ignore this email.`,
   };
 }

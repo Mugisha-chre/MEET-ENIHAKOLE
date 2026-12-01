@@ -36,10 +36,10 @@ const emailCodeVerifyLimiter = rateLimit({
 });
 const googleSchema = z.object({ credential: z.string().min(20).max(4096) });
 
-const profileSchema = z.object({
-  firstName: z.string().trim().min(1).max(40),
-  lastName: z.string().trim().min(1).max(40),
-});
+// A single full-name field is used everywhere (account setup, profile, meeting room).
+const cleanFullName = (value: string) => String(value || "").replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+const fullNameField = z.string().trim().min(3).max(80).regex(/^[^<>\u0000-\u001f]+$/).refine((value) => value.split(/\s+/).filter(Boolean).length >= 2, "Enter your full name.");
+const profileSchema = z.object({ fullName: fullNameField });
 const profilePictureSchema = z.object({ dataUrl: z.string().max(12 * 1024 * 1024).regex(/^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/i) });
 let googleClient: OAuth2Client | null = null;
 
@@ -192,12 +192,11 @@ async function finishChallenge(challenge: any) {
 const completeSchema = z.object({
   email: z.string().trim().email().max(254),
   ticket: z.string().trim().regex(/^[a-f0-9]{64}$/),
-  firstName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
-  lastName: z.string().trim().min(1).max(40).regex(/^[^<>\u0000-\u001f]+$/),
+  fullName: fullNameField,
 });
 router.post("/register/complete", emailCodeVerifyLimiter, async (req, res) => {
   const parsed = completeSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter your first name and last name." });
+  if (!parsed.success) return res.status(400).json({ error: "Enter your full name." });
   const email = parsed.data.email.toLowerCase();
   try {
     const challenge = await EmailVerification.findOne({ email, expiresAt: { $gt: new Date() } });
@@ -210,7 +209,7 @@ router.post("/register/complete", emailCodeVerifyLimiter, async (req, res) => {
     if (user?.accountStatus === "suspended") return res.status(403).json({ error: "This account has been suspended. Contact the platform administrator." });
     let isNewUser = false;
     if (!user) {
-      const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+      const displayName = cleanFullName(parsed.data.fullName);
       user = await User.create({ email, displayName, picture: "", platformRole: systemAdminEmails().has(email) ? "system_admin" : "member" });
       isNewUser = true;
     }
@@ -289,8 +288,8 @@ router.get("/me", optionalAuth, requireRegisteredAuth, requireAuth, async (req, 
 
 router.patch("/profile", optionalAuth, requireRegisteredAuth, requireAuth, async (req, res) => {
   const parsed = profileSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter your first and last name." });
-  const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!parsed.success) return res.status(400).json({ error: "Enter your full name." });
+  const displayName = cleanFullName(parsed.data.fullName);
   try {
     const user = await User.findByIdAndUpdate(req.auth!.userId, { $set: { displayName } }, { new: true, runValidators: true }).select("displayName email picture platformRole canCreateMeetings canCreateIjambo");
     if (!user) return res.status(404).json({ error: "Your account is no longer available." });

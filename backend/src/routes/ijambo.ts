@@ -41,15 +41,16 @@ const postParams = z.object({
   caption: z.string().trim().max(500).default(""),
   tags: z.array(z.string().trim().min(1).max(32)).max(8).default([]),
   layers: z.array(z.object({
-    id: z.string().min(1).max(80), type: z.literal("text").default("text"), text: z.string().max(500),
+    id: z.string().min(1).max(80), type: z.enum(["text", "circle", "rectangle", "square"]).default("text"), source: z.enum(["reference", "caption", "tags"]).optional(), text: z.string().max(500),
     x: z.number().min(0).max(100), y: z.number().min(0).max(100), scale: z.number().min(.25).max(4).default(1),
+    shapeWidth: z.number().min(4).max(90).optional(), shapeHeight: z.number().min(2).max(90).optional(), shapeOpacity: z.number().min(0).max(1).optional(),
     rotation: z.number().min(-180).max(180).default(0),
     style: z.object({
       fontFamily: z.enum(["Lora", "Manrope", "Arial", "Georgia"]).default("Lora"), fontSize: z.number().min(2).max(18).default(7),
       color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#ffffff"), align: z.enum(["left", "center", "right"]).default("center"),
       weight: z.enum(["400", "500", "600", "700", "800"]).default("700"),
     }).default({}),
-  })).max(12).default([]),
+  })).max(24).default([]),
   audioId: z.string().regex(/^[a-f\d]{24}$/i).nullable().optional(),
   audioStart: z.number().min(0).max(3600).optional(),
   audioEnd: z.number().min(0).max(3600).optional(),

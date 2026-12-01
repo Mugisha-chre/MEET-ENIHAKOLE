@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Copy, Image as ImageIcon, Music2, Redo2, Save, Trash2, Type, Undo2, X } from "lucide-react";
+import { ArrowRight, Circle, ChevronDown, Copy, Image as ImageIcon, Music2, RectangleHorizontal, Redo2, Save, Shapes, Square, Trash2, Type, Undo2, X } from "lucide-react";
 import { api, getRegisteredAuthToken } from "./api";
 import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
 import { IJAMBO_BACKGROUNDS, type IjamboBackgroundCategory, resolveIjamboBackground } from "../shared/ijamboBackgrounds";
@@ -13,15 +13,59 @@ const IjamboAudioTrimmer = lazy(() => import("./IjamboAudioTrimmer"));
 const DRAFT_KEY = "ijambo-studio-draft-v1";
 let audioInitialLibraryCache: Awaited<ReturnType<typeof api.ijamboAudioLibrary>> | null = null;
 const categories: IjamboBackgroundCategory[] = ["Existing", "Burgundy & Gold", "Dark & Elegant", "Soft Light", "Sunrise & Sunset", "Nature & Olive", "Ocean & Sky", "Pastel", "Bold & Vibrant", "Minimal", "Texture/Pattern"];
-const defaultDraft = (): EditorDraft => ({ backgroundId: "legacy-01", layers: [{ id: crypto.randomUUID(), text: "Ijambo ry’Imana", x: 50, y: 48, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: 8.2, color: "#ffffff", align: "center", weight: "700" } }], text: "Ijambo ry’Imana", reference: "", caption: "", tags: [], audio: null, audioStart: 0, audioEnd: 15, audioDisplay: "chip" });
+const defaultDraft = (): EditorDraft => ({ backgroundId: "legacy-01", layers: [{ id: crypto.randomUUID(), type: "text", text: "Ijambo ry’Imana", x: 50, y: 48, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: 8.2, color: "#ffffff", align: "center", weight: "700" } }], text: "Ijambo ry’Imana", reference: "", caption: "", tags: [], audio: null, audioStart: 0, audioEnd: 15, audioDisplay: "chip" });
 function draftFromPost(post: IjamboPost): EditorDraft {
   const background = resolveIjamboBackground(post.backgroundId);
-  const fallbackLayer: Layer = { id: crypto.randomUUID(), text: post.text || "", x: 50, y: 48, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: 8, color: background.textTone === "light" ? "#ffffff" : "#35212a", align: "center", weight: "700" } };
+  const fallbackLayer: Layer = { id: crypto.randomUUID(), type: "text", text: post.text || "", x: 50, y: 48, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: 8, color: background.textTone === "light" ? "#ffffff" : "#35212a", align: "center", weight: "700" } };
+  const layers = post.layers?.length ? clone(post.layers) : [fallbackLayer];
+  const addDetail = (source: "reference" | "caption" | "tags", text: string, y: number, color: string, fontSize: number) => {
+    if (text && !layers.some((layer) => layer.source === source)) layers.push({ id: crypto.randomUUID(), type: "text", source, text, x: 50, y, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize, color, align: "center", weight: "700" } });
+  };
+  addDetail("reference", post.reference || "", 76, "#ddbd83", 3.1);
+  addDetail("caption", post.caption || "", 84, background.textTone === "light" ? "#ffffff" : "#35212a", 2.8);
+  addDetail("tags", post.tags?.length ? post.tags.map((tag) => `#${tag}`).join("  ") : "", 90, "#ddbd83", 2.5);
   const audio = post.audio ? { ...post.audio, tags: post.audio.tags || [], coverUrl: post.audio.coverUrl || "" } : null;
-  return { backgroundId: post.backgroundId || "legacy-01", layers: post.layers?.length ? clone(post.layers) : [fallbackLayer], text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip" };
+  return { backgroundId: post.backgroundId || "legacy-01", layers, text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip" };
 }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
-function readDraft(): EditorDraft { try { const parsed = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null") as Partial<EditorDraft> | null; if (parsed && Array.isArray(parsed.layers) && typeof parsed.backgroundId === "string") return { ...defaultDraft(), ...parsed }; } catch { /* A damaged draft is safely ignored. */ } return defaultDraft(); }
+
+function colorHue(hex: string): number {
+  const value = /^#([\da-f]{6})$/i.exec(hex)?.[1];
+  if (!value) return 0;
+  const r = parseInt(value.slice(0, 2), 16) / 255; const g = parseInt(value.slice(2, 4), 16) / 255; const b = parseInt(value.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b); const min = Math.min(r, g, b); const delta = max - min;
+  if (!delta) return 0;
+  let hue = max === r ? ((g - b) / delta) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  return Math.round((hue * 60 + 360) % 360);
+}
+function hueToHex(hue: number): string {
+  const h = ((hue % 360) + 360) % 360; const c = 0.88; const x = c * (1 - Math.abs((h / 60) % 2 - 1)); const m = 0.12;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return `#${[r, g, b].map((value) => Math.round((value + m) * 255).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function readDraft(): EditorDraft {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null") as Partial<EditorDraft> | null;
+    if (parsed && Array.isArray(parsed.layers) && typeof parsed.backgroundId === "string") {
+      const draft = { ...defaultDraft(), ...parsed } as EditorDraft;
+      const background = resolveIjamboBackground(draft.backgroundId);
+      const details: Array<{ source: "reference" | "caption" | "tags"; text: string; y: number; color: string; fontSize: number }> = [
+        { source: "reference", text: draft.reference || "", y: 76, color: "#ddbd83", fontSize: 3.1 },
+        { source: "caption", text: draft.caption || "", y: 84, color: background.textTone === "light" ? "#ffffff" : "#35212a", fontSize: 2.8 },
+        { source: "tags", text: (draft.tags || []).map((tag) => `#${tag}`).join("  "), y: 90, color: "#ddbd83", fontSize: 2.5 },
+      ];
+      const layers = [...draft.layers];
+      details.forEach((detail) => {
+        if (detail.text.trim() && !layers.some((layer) => layer.source === detail.source)) {
+          layers.push({ id: crypto.randomUUID(), type: "text", source: detail.source, text: detail.text, x: 50, y: detail.y, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: detail.fontSize, color: detail.color, align: "center", weight: "700" } });
+        }
+      });
+      return { ...draft, layers };
+    }
+  } catch { /* A damaged draft is safely ignored. */ }
+  return defaultDraft();
+}
 
 export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: () => void; onPublished: (post: IjamboPost) => void; initialPost?: IjamboPost | null }) {
   const [draft, setDraft] = useState<EditorDraft>(() => initialPost ? draftFromPost(initialPost) : readDraft());
@@ -29,7 +73,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   const [centerGuides, setCenterGuides] = useState({ vertical: false, horizontal: false });
   const [step, setStep] = useState<"edit" | "preview">("edit");
   const [showBackgrounds, setShowBackgrounds] = useState(false);
-  const [toolSheet, setToolSheet] = useState<"text" | "details" | null>(null);
+  const [toolSheet, setToolSheet] = useState<"text" | "details" | "shapes" | null>(null);
   const [backgroundCategory, setBackgroundCategory] = useState<IjamboBackgroundCategory>("Existing");
   const [audioSheet, setAudioSheet] = useState(false);
   const [trimStep, setTrimStep] = useState(false);
@@ -75,7 +119,14 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   const updateSelected = useCallback((updater: (layer: Layer) => Layer) => {
     if (!selectedId) return;
     const target = draft.layers.find((layer) => layer.id === selectedId); if (!target) return;
-    commit({ ...draft, layers: draft.layers.map((layer) => layer.id === selectedId ? updater(layer) : layer) });
+    const changed = updater(target);
+    const next: EditorDraft = { ...draft, layers: draft.layers.map((layer) => layer.id === selectedId ? changed : layer) };
+    const primaryTextLayer = draft.layers.find((layer) => (layer.type || "text") === "text" && !layer.source);
+    if (!changed.source && (changed.type || "text") === "text" && primaryTextLayer?.id === target.id) next.text = changed.text;
+    if (changed.source === "reference") next.reference = changed.text;
+    if (changed.source === "caption") next.caption = changed.text;
+    if (changed.source === "tags") next.tags = changed.text.split(/[,;\n]+|\s+(?=#)/).map((tag) => tag.replace(/^#+/, "").trim()).filter(Boolean).slice(0, 8);
+    commit(next);
   }, [commit, draft, selectedId]);
   const undo = () => { const previous = historyRef.current.pop(); if (!previous) return; futureRef.current = [...futureRef.current, clone(draft)]; setDraft(previous); setHistoryVersion((value) => value + 1); };
   const redo = () => { const next = futureRef.current.pop(); if (!next) return; historyRef.current = [...historyRef.current, clone(draft)]; setDraft(next); setHistoryVersion((value) => value + 1); };
@@ -109,11 +160,49 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   }, [audioSheet, audioSearch, audioGenre, audioMood, audioFavoritesOnly, audioPage]);
 
   const addLayer = () => {
-    const layer: Layer = { id: crypto.randomUUID(), text: "Add your text", x: 50, y: 50, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: 7, color: background.textTone === "light" ? "#ffffff" : "#35212a", align: "center", weight: "700" } };
+    const layer: Layer = { id: crypto.randomUUID(), type: "text", text: "Add your text", x: 50, y: 50, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: 7, color: background.textTone === "light" ? "#ffffff" : "#35212a", align: "center", weight: "700" } };
     commit({ ...draft, text: layer.text, layers: [...draft.layers, layer] }); setSelectedId(layer.id); setToolSheet("text");
   };
-  const duplicateLayer = () => { if (!selectedLayer) return; const copy = { ...clone(selectedLayer), id: crypto.randomUUID(), x: Math.min(92, selectedLayer.x + 4), y: Math.min(92, selectedLayer.y + 4) }; commit({ ...draft, layers: [...draft.layers, copy] }); setSelectedId(copy.id); };
-  const deleteLayer = () => { if (!selectedId) return; const layers = draft.layers.filter((item) => item.id !== selectedId); commit({ ...draft, layers, text: layers[0]?.text || "" }); setSelectedId(layers[0]?.id || null); };
+  const addShape = (type: "circle" | "rectangle" | "square") => {
+    const squareSize = type === "rectangle" ? 46 : 22;
+    const layer: Layer = { id: crypto.randomUUID(), type, text: "", x: 50, y: 50, scale: 1, rotation: 0, shapeWidth: squareSize, shapeHeight: type === "rectangle" ? 15 : 12.4, shapeOpacity: .24, style: { fontFamily: "Manrope", fontSize: 7, color: "#9d294f", align: "center", weight: "700" } };
+    commit({ ...draft, layers: [...draft.layers, layer] }); setSelectedId(layer.id); setToolSheet("shapes");
+  };
+  const updateDetailField = (field: "reference" | "caption" | "tags", value: string) => {
+    const tags = field === "tags" ? value.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean).slice(0, 8) : draft.tags;
+    const layerText = field === "tags" ? tags.map((tag) => `#${tag}`).join("  ") : value;
+    const existing = draft.layers.find((layer) => layer.source === field);
+    let layers = draft.layers;
+    let nextSelectedId = existing?.id || null;
+    if (layerText.trim()) {
+      if (existing) layers = draft.layers.map((layer) => layer.id === existing.id ? { ...layer, text: layerText } : layer);
+      else {
+        const isDark = background.textTone === "light";
+        const details: Record<typeof field, { y: number; color: string; fontSize: number }> = {
+          reference: { y: 76, color: "#ddbd83", fontSize: 3.1 },
+          caption: { y: 84, color: isDark ? "#ffffff" : "#35212a", fontSize: 2.8 },
+          tags: { y: 90, color: "#ddbd83", fontSize: 2.5 },
+        };
+        const config = details[field];
+        const layer: Layer = { id: crypto.randomUUID(), type: "text", source: field, text: layerText, x: 50, y: config.y, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: config.fontSize, color: config.color, align: "center", weight: "700" } };
+        layers = [...draft.layers, layer]; nextSelectedId = layer.id;
+      }
+    } else if (existing) layers = draft.layers.filter((layer) => layer.id !== existing.id);
+    const next: EditorDraft = { ...draft, layers, [field]: field === "tags" ? tags : value };
+    commit(next);
+    if (nextSelectedId) setSelectedId(nextSelectedId);
+  };
+  const duplicateLayer = () => { if (!selectedLayer) return; const copy = { ...clone(selectedLayer), id: crypto.randomUUID(), source: undefined, x: Math.min(92, selectedLayer.x + 4), y: Math.min(92, selectedLayer.y + 4) }; commit({ ...draft, layers: [...draft.layers, copy] }); setSelectedId(copy.id); };
+  const deleteLayer = () => {
+    if (!selectedId) return;
+    const removed = draft.layers.find((item) => item.id === selectedId);
+    const layers = draft.layers.filter((item) => item.id !== selectedId);
+    const next: EditorDraft = { ...draft, layers, text: layers.find((item) => (item.type || "text") === "text" && !item.source)?.text || "" };
+    if (removed?.source === "reference") next.reference = "";
+    if (removed?.source === "caption") next.caption = "";
+    if (removed?.source === "tags") next.tags = [];
+    commit(next); setSelectedId(layers[0]?.id || null); setToolSheet(null);
+  };
   const selectBackground = (id: string) => { const item = resolveIjamboBackground(id); commit({ ...draft, backgroundId: id, layers: draft.layers.map((layer) => ({ ...layer, style: { ...layer.style, color: background.textTone === item.textTone ? layer.style.color : item.textTone === "light" ? "#ffffff" : "#35212a" } })) }); };
   const onLayerPointerDown = (event: React.PointerEvent, layer: Layer) => {
     event.preventDefault(); event.stopPropagation(); setSelectedId(layer.id); (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -228,7 +317,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
     catch (cause) { const rollback = (items: AudioTrack[]) => items.map((item) => item.id === track.id ? { ...item, isStarred: !next } : item); setTracks(rollback); setPopular(rollback); setRecent(rollback); setFeatured(rollback); setAudioError(cause instanceof Error ? cause.message : "Could not update your starred tracks."); }
   };
   const publish = async () => {
-    const text = (draft.layers.find((layer) => layer.text.trim())?.text || draft.text).trim();
+    const text = (draft.layers.find((layer) => (layer.type || "text") === "text" && !layer.source && layer.text.trim())?.text || draft.text).trim();
     if (!text) { setPublishError("Add at least one text layer before publishing."); return; }
     setPublishBusy(true); setPublishError("");
     try {
@@ -280,7 +369,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   };
   const openMusic = () => { setToolSheet(null); setShowBackgrounds(false); setTrimStep(false); setAudioSheet(true); };
 
-  return <div className="ij-studio ij-studio-immersive" role="dialog" aria-modal="true" aria-label={initialPost ? "Edit Ijambo post" : "Create an Ijambo post"}>
+  return <div className={`ij-studio ij-studio-immersive ${step === "preview" ? "is-preview" : "is-editing"}`} role="dialog" aria-modal="true" aria-label={initialPost ? "Edit Ijambo post" : "Create an Ijambo post"}>
     <header className="ij-studio-top ij-studio-toolbar">
       <button type="button" onClick={() => void closeStudio()} aria-label="Close editor"><X size={21}/></button>
       <button type="button" disabled={!historyRef.current.length} onClick={undo} aria-label="Undo"><Undo2 size={19}/></button>
@@ -292,16 +381,19 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
     <main className="ij-studio-main ij-studio-immersive-main">
       <section className="ij-studio-canvas-column">
         <div className="ij-studio-canvas-wrap">
-          <div ref={stageRef} className={`ij-studio-canvas ij-theme-${background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, string>)[background.id] : "custom"}`} style={{ background: background.definition.background }} onPointerMove={onStagePointerMove} onPointerUp={onStagePointerEnd} onPointerCancel={onStagePointerEnd}>
+          <div ref={stageRef} className={`ij-studio-canvas ij-theme-${background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, string>)[background.id] : "custom"} ${step === "preview" ? "is-preview" : ""}`} style={{ background: background.definition.background }} onPointerMove={step === "edit" ? onStagePointerMove : undefined} onPointerUp={step === "edit" ? onStagePointerEnd : undefined} onPointerCancel={step === "edit" ? onStagePointerEnd : undefined}>
             <IjamboBackgroundArt backgroundId={draft.backgroundId}/>
-            {centerGuides.vertical && <span className="ij-studio-snap-guide is-vertical" aria-hidden="true"/>}{centerGuides.horizontal && <span className="ij-studio-snap-guide is-horizontal" aria-hidden="true"/>}
-            {draft.layers.map((layer) => <div key={layer.id} className={`ij-studio-layer ${selectedId === layer.id ? "is-selected" : ""}`} style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align }} onPointerDown={(event) => onLayerPointerDown(event, layer)} onClick={() => { setSelectedId(layer.id); setToolSheet("text"); }} onDoubleClick={() => { setSelectedId(layer.id); setToolSheet("text"); }} role="button" tabIndex={0} aria-label={`Edit text: ${layer.text}`}>
-              {layer.text || "Tap Aa to add text"}
-              {selectedId === layer.id && <><span className="ij-layer-anchor ij-layer-scale" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "scale")}/><span className="ij-layer-anchor ij-layer-rotate" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "rotate")}/><span className="ij-layer-delete" role="button" tabIndex={0} aria-label="Delete text layer" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); deleteLayer(); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); deleteLayer(); } }}><Trash2 size={14}/></span></>}
-            </div>)}
-            {draft.reference && <span className="ij-studio-reference">{draft.reference}</span>}
-            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`} onClick={() => { void openTrimForTrack(draft.audio!, draft.audioStart, draft.audioEnd); }}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
-            {step === "preview" && <div className="ij-studio-preview-overlay"><b>Preview</b><span>This is how your post will appear in Ijambo.</span></div>}
+            {step === "edit" && centerGuides.vertical && <span className="ij-studio-snap-guide is-vertical" aria-hidden="true"/>}{step === "edit" && centerGuides.horizontal && <span className="ij-studio-snap-guide is-horizontal" aria-hidden="true"/>}
+            {draft.layers.map((layer) => {
+              const isShape = layer.type === "circle" || layer.type === "rectangle" || layer.type === "square";
+              const shapeStyle: React.CSSProperties = isShape ? { width: `${layer.shapeWidth || (layer.type === "rectangle" ? 46 : 22)}%`, height: layer.type === "circle" || layer.type === "square" ? "auto" : `${layer.shapeHeight || 15}%`, aspectRatio: layer.type === "circle" || layer.type === "square" ? "1 / 1" : undefined, backgroundColor: layer.style.color, opacity: layer.shapeOpacity ?? .24, borderRadius: layer.type === "circle" ? "50%" : layer.type === "square" ? "8%" : "9px" } : {};
+              return <div key={layer.id} className={`ij-studio-layer ${isShape ? `is-shape is-${layer.type}` : ""} ${selectedId === layer.id ? "is-selected" : ""}`} style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align, ...shapeStyle }} onPointerDown={step === "edit" ? (event) => onLayerPointerDown(event, layer) : undefined} onClick={step === "edit" ? () => { setSelectedId(layer.id); setToolSheet(isShape ? "shapes" : "text"); } : undefined} onDoubleClick={step === "edit" ? () => { setSelectedId(layer.id); setToolSheet(isShape ? "shapes" : "text"); } : undefined} role={step === "edit" ? "button" : undefined} tabIndex={step === "edit" ? 0 : undefined} aria-label={isShape ? `Edit ${layer.type} shape` : `Edit text: ${layer.text}`}>
+                {!isShape && (layer.text || "Tap Aa to add text")}
+                {step === "edit" && selectedId === layer.id && <><span className="ij-layer-anchor ij-layer-scale" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "scale")}/><span className="ij-layer-anchor ij-layer-rotate" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "rotate")}/><span className="ij-layer-delete" role="button" tabIndex={0} aria-label="Delete selected layer" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); deleteLayer(); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); deleteLayer(); } }}><Trash2 size={14}/></span></>}
+              </div>;
+            })}
+            {draft.reference && !draft.layers.some((layer) => layer.source === "reference") && <span className="ij-studio-reference">{draft.reference}</span>}
+            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`} onClick={step === "edit" ? () => { void openTrimForTrack(draft.audio!, draft.audioStart, draft.audioEnd); } : undefined} tabIndex={step === "preview" ? -1 : 0}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
           </div>
         </div>
         {savedMessage && <span className="ij-studio-saved">{savedMessage}</span>}
@@ -312,6 +404,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
       <button type="button" onClick={openMusic} aria-label="Add music"><Music2 size={20}/><span>{draft.audio ? "Music" : "Add music"}</span></button>
       <button type="button" onClick={() => { setShowBackgrounds(true); setToolSheet(null); }} aria-label="Choose background"><ImageIcon size={20}/><span>Backgrounds</span></button>
       <button type="button" onClick={addLayer} aria-label="Add text"><Type size={20}/><span>Add text</span></button>
+      <button type="button" onClick={() => setToolSheet("shapes")} aria-label="Add shapes"><Shapes size={20}/><span>Shapes</span></button>
       <button type="button" onClick={() => setToolSheet("details")} aria-label="Post details"><ChevronDown size={20}/><span>Details</span></button>
     </nav>
 
@@ -320,17 +413,20 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
       <button type="button" className="ij-studio-publish-btn" disabled={publishBusy} onClick={() => void publish()}>{publishBusy ? "Publishing…" : <><span>{initialPost ? "Save changes" : "Publish"}</span><ArrowRight size={19}/></>}</button>
     </footer>
 
+    {step === "edit" && selectedLayer && !audioSheet && !showBackgrounds && <aside className="ij-studio-color-rail" aria-label="Selected layer colour"><small>COLOR</small><input aria-label="Selected layer colour" type="range" min="0" max="359" step="1" value={colorHue(selectedLayer.style.color)} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, color: hueToHex(Number(event.target.value)) } }))}/><span style={{ background: selectedLayer.style.color }} aria-hidden="true"/></aside>}
+
     {showBackgrounds && <div className="ij-tool-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowBackgrounds(false); }}><section className="ij-tool-sheet" role="dialog" aria-modal="true" aria-label="Choose a background"><div className="ij-audio-sheet-handle"/><header><div><h2>Backgrounds</h2><p>Choose a canvas style</p></div><button type="button" onClick={() => setShowBackgrounds(false)} aria-label="Close backgrounds"><X size={19}/></button></header><div className="ij-background-categories">{categories.map((category) => <button key={category} type="button" className={backgroundCategory === category ? "is-active" : ""} onClick={() => setBackgroundCategory(category)}>{category}</button>)}</div><div className="ij-background-grid">{visibleBackgrounds.map((item) => <button key={item.id} type="button" className={item.id === draft.backgroundId ? "is-selected" : ""} onClick={() => { selectBackground(item.id); setShowBackgrounds(false); }} title={item.name}><span style={{ background: item.definition.background }}/><small>{item.name}</small></button>)}</div></section></div>}
 
-    {toolSheet && <div className="ij-tool-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setToolSheet(null); }}><section className="ij-tool-sheet ij-text-sheet" role="dialog" aria-modal="true" aria-label={toolSheet === "text" ? "Edit text" : "Post details"}><div className="ij-audio-sheet-handle"/><header><div><h2>{toolSheet === "text" ? "Text layer" : "Post details"}</h2><p>{toolSheet === "text" ? "Edit, style and position your words" : "Add a reference and optional context"}</p></div><button type="button" onClick={() => setToolSheet(null)} aria-label="Close tool"><X size={19}/></button></header>
-      {toolSheet === "text" && <>{selectedLayer ? <><label className="ij-editor-label">Your text<textarea rows={3} autoFocus value={selectedLayer.text} onChange={(event) => updateSelected((layer) => ({ ...layer, text: event.target.value }))} maxLength={500}/></label><div className="ij-editor-controls"><label>Font<select value={selectedLayer.style.fontFamily} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, fontFamily: event.target.value as Layer["style"]["fontFamily"] } }))}><option>Manrope</option><option>Lora</option><option>Arial</option><option>Georgia</option></select></label><label>Size<input type="range" min="3" max="14" step=".2" value={selectedLayer.style.fontSize} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, fontSize: Number(event.target.value) } }))}/></label><label>Colour<input type="color" value={selectedLayer.style.color} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, color: event.target.value } }))}/></label><label>Align<select value={selectedLayer.style.align} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, align: event.target.value as Layer["style"]["align"] } }))}><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label></div><div className="ij-text-layer-actions"><button type="button" onClick={duplicateLayer}><Copy size={16}/> Duplicate</button><button type="button" onClick={deleteLayer}><Trash2 size={16}/> Delete layer</button></div></> : <p className="ij-audio-empty">Select a text layer on the canvas, or add a new one.</p>}</>}
-      {toolSheet === "details" && <div className="ij-details-fields"><label>Scripture reference<input value={draft.reference} onChange={(event) => setDraft((current) => ({ ...current, reference: event.target.value }))} maxLength={100} placeholder="e.g. 2 ABAKORINTO 5:14–15"/></label><label>Caption (optional)<textarea rows={2} value={draft.caption} onChange={(event) => setDraft((current) => ({ ...current, caption: event.target.value }))} maxLength={500} placeholder="Add a short caption"/></label><label>Tags<input value={draft.tags.join(", ")} onChange={(event) => setDraft((current) => ({ ...current, tags: event.target.value.split(",").map((tag) => tag.trim()).filter(Boolean).slice(0, 8) }))} placeholder="Amahoro, Kwizera"/></label></div>}
+    {toolSheet && <div className="ij-tool-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setToolSheet(null); }}><section className="ij-tool-sheet ij-text-sheet" role="dialog" aria-modal="true" aria-label={toolSheet === "text" ? "Edit text" : toolSheet === "shapes" ? "Shape tools" : "Post details"}><div className="ij-audio-sheet-handle"/><header><div><h2>{toolSheet === "text" ? (selectedLayer?.source === "reference" ? "Scripture reference" : selectedLayer?.source === "caption" ? "Caption" : selectedLayer?.source === "tags" ? "Tags" : "Text layer") : toolSheet === "shapes" ? "Shape tools" : "Post details"}</h2><p>{toolSheet === "text" ? "Edit, style and position your words" : toolSheet === "shapes" ? "Add a circle, rectangle or square" : "Add a reference and optional context"}</p></div><button type="button" onClick={() => setToolSheet(null)} aria-label="Close tool"><X size={19}/></button></header>
+      {toolSheet === "text" && <>{selectedLayer && (selectedLayer.type || "text") === "text" ? <><label className="ij-editor-label">{selectedLayer.source === "reference" ? "Scripture reference" : selectedLayer.source === "caption" ? "Caption text" : selectedLayer.source === "tags" ? "Tags text" : "Your text"}<textarea rows={3} autoFocus value={selectedLayer.text} onChange={(event) => updateSelected((layer) => ({ ...layer, text: event.target.value }))} maxLength={500}/></label><div className="ij-editor-controls"><label>Font<select value={selectedLayer.style.fontFamily} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, fontFamily: event.target.value as Layer["style"]["fontFamily"] } }))}><option>Manrope</option><option>Lora</option><option>Arial</option><option>Georgia</option></select></label><label>Size<input type="range" min="2" max="14" step=".2" value={selectedLayer.style.fontSize} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, fontSize: Number(event.target.value) } }))}/></label><label>Colour<input type="color" value={selectedLayer.style.color} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, color: event.target.value } }))}/></label><label>Align<select value={selectedLayer.style.align} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, align: event.target.value as Layer["style"]["align"] } }))}><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label></div><div className="ij-text-layer-actions"><button type="button" onClick={duplicateLayer}><Copy size={16}/> Duplicate</button><button type="button" onClick={deleteLayer}><Trash2 size={16}/> Delete layer</button></div></> : <p className="ij-audio-empty">Select a text layer on the canvas, or add a new one.</p>}</>}
+      {toolSheet === "shapes" && <><div className="ij-shape-options"><button type="button" onClick={() => addShape("circle")}><Circle size={21}/> Circle</button><button type="button" onClick={() => addShape("rectangle")}><RectangleHorizontal size={21}/> Rectangle</button><button type="button" onClick={() => addShape("square")}><Square size={21}/> Square</button></div>{selectedLayer && (selectedLayer.type === "circle" || selectedLayer.type === "rectangle" || selectedLayer.type === "square") && <><div className="ij-editor-controls"><label>Width<input type="range" min="8" max="80" value={selectedLayer.shapeWidth || 22} onChange={(event) => updateSelected((layer) => ({ ...layer, shapeWidth: Number(event.target.value) }))}/></label>{selectedLayer.type === "rectangle" && <label>Height<input type="range" min="5" max="42" value={selectedLayer.shapeHeight || 15} onChange={(event) => updateSelected((layer) => ({ ...layer, shapeHeight: Number(event.target.value) }))}/></label>}<label>Opacity<input type="range" min="5" max="100" value={Math.round((selectedLayer.shapeOpacity ?? .24) * 100)} onChange={(event) => updateSelected((layer) => ({ ...layer, shapeOpacity: Number(event.target.value) / 100 }))}/></label></div><div className="ij-text-layer-actions"><button type="button" onClick={duplicateLayer}><Copy size={16}/> Duplicate</button><button type="button" onClick={deleteLayer}><Trash2 size={16}/> Delete shape</button></div></>}</>}
+      {toolSheet === "details" && <div className="ij-details-fields"><label>Scripture reference<input value={draft.reference} onChange={(event) => updateDetailField("reference", event.target.value)} maxLength={100} placeholder="e.g. 2 ABAKORINTO 5:14–15"/></label><label>Caption (optional)<textarea rows={2} value={draft.caption} onChange={(event) => updateDetailField("caption", event.target.value)} maxLength={500} placeholder="Add a short caption"/></label><label>Tags<input value={draft.tags.join(", ")} onChange={(event) => updateDetailField("tags", event.target.value)} placeholder="Amahoro, Kwizera"/></label><p className="ij-details-hint">These details are also placed on your design. Select any item on the canvas to edit its colour and position.</p></div>}
     </section></div>}
 
     {audioSheet && <div className="ij-audio-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeAudioSheet(); }}><section className={`ij-audio-sheet ${trimStep ? "is-trim" : "is-picker"}`} role="dialog" aria-modal="true" aria-label={trimStep ? "Trim music" : "Music library"}><div className="ij-audio-sheet-handle" onPointerDown={(event) => { sheetPointerStart.current = event.clientY; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={(event) => { const start = sheetPointerStart.current; sheetPointerStart.current = null; if (start !== null && event.clientY - start > 72) closeAudioSheet(); }} onPointerCancel={() => { sheetPointerStart.current = null; }}/>
       {trimStep ? <Suspense fallback={<div className="ij-studio-loading">Opening music trimmer…</div>}><IjamboAudioTrimmer draft={draft} backgroundCss={background.definition.background} maxClipSeconds={audioMaxClipSeconds} setDraft={setDraft} audioPlayhead={audioPlayhead} isPlaying={looping} audioError={audioError} onRemove={() => { audioOpenSequence.current += 1; ijamboAudioEngine.stop(true); setDraft((current) => ({ ...current, audio: null, audioStart: 0, audioEnd: 15 })); setAudioSheet(false); setTrimStep(false); }} onDone={() => { audioOpenSequence.current += 1; ijamboAudioEngine.stop(true); setPreviewTrack(null); setAudioSheet(false); setTrimStep(false); }} onTogglePlayback={() => draft.audio && (looping ? ijamboAudioEngine.pause() : void loadAudioPreview(draft.audio, draft.audioStart, draft.audioEnd))} onDurationChange={(value) => { const range = changeTrimDuration(value); if (draft.audio && range) void loadAudioPreview(draft.audio, range[0], range[1]); }} onSelectionChange={(start, commitSelection) => { if (!draft.audio) return; const length = draft.audioEnd - draft.audioStart; const safeStart = Math.max(0, Math.min(draft.audio.duration - length, start)); setDraft((current) => ({ ...current, audioStart: safeStart, audioEnd: safeStart + length })); if (commitSelection) void loadAudioPreview(draft.audio, safeStart, safeStart + length); }}/></Suspense> : <Suspense fallback={<div className="ij-audio-empty">Loading music library…</div>}><IjamboAudioPicker tracks={tracks} popular={popular} recent={recent} featured={featured} audioSearch={audioSearch} setAudioSearch={setAudioSearch} setAudioPage={setAudioPage} audioTab={audioTab} setAudioTab={(tab) => { if (tab === "starred" && !getRegisteredAuthToken()) { window.dispatchEvent(new CustomEvent("meet-open-auth")); return; } setAudioTab(tab); setAudioFavoritesOnly(tab === "starred"); setAudioMood(""); setAudioGenre(""); setAudioPage(1); }} audioMood={audioMood} setAudioMood={setAudioMood} audioGenre={audioGenre} setAudioGenre={setAudioGenre} audioFavoritesOnly={audioFavoritesOnly} audioMoods={audioMoods} audioGenres={audioGenres} audioBusy={audioBusy} audioError={audioError} audioTotalPages={audioTotalPages} audioPage={audioPage} playingTrackId={looping ? previewTrack?.id || null : null} onPreview={toggleTrackPreview} onSelect={selectTrack} onFavorite={(track) => { void toggleFavorite(track); }} onClose={closeAudioSheet}/></Suspense>}
     </section></div>}
-    {step === "preview" && <div className="ij-preview-publish-panel"><div><b>Ready to publish?</b><span>{background.name} · {draft.layers.length} text layer(s) · {draft.audio ? draft.audio.title : "No music"}</span></div>{publishError && <p className="ij-audio-error">{publishError}</p>}<button type="button" onClick={() => void publish()} disabled={publishBusy}>{publishBusy ? "Publishing…" : initialPost ? "Save changes" : "Publish Ijambo"}</button><button type="button" onClick={() => setStep("edit")}>Back to editor</button></div>}
+    {step === "preview" && <div className="ij-preview-publish-panel"><div><b>Ready to publish?</b><span>{background.name} · {draft.layers.filter((layer) => (layer.type || "text") === "text").length} text layer(s) · {draft.layers.filter((layer) => ["circle", "rectangle", "square"].includes(layer.type || "text")).length} shape(s) · {draft.audio ? draft.audio.title : "No music"}</span></div>{publishError && <p className="ij-audio-error">{publishError}</p>}<button type="button" onClick={() => void publish()} disabled={publishBusy}>{publishBusy ? "Publishing…" : initialPost ? "Save changes" : "Publish Ijambo"}</button><button type="button" onClick={() => setStep("edit")}>Back to editor</button></div>}
   </div>;
 
 }

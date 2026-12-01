@@ -108,7 +108,10 @@
         if (!el) return;
         var seen = false;
         try { seen = sessionStorage.getItem("meet-enihakole-splash") === "1"; } catch (e) {}
-        if (seen) { el.parentNode.removeChild(el); return; }
+        // The email activation page keeps the splash up (even if it was already shown) until sign-in has finished.
+        var hold = window.location.pathname === "/auth/verify";
+        window.__splashHold = hold;
+        if (seen && !hold) { el.parentNode.removeChild(el); return; }
         try { sessionStorage.setItem("meet-enihakole-splash", "1"); } catch (e) {}
         var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         var ANIM = reduce ? 150 : 3750, HOLD = 1500;
@@ -153,10 +156,11 @@
         window.__splashAfterAnimation = function (cb) { if (animDone) cb(); else queue.push(cb); };
         // Called once the app has painted: keep the finished logo on screen for 1.5s, then fade out.
         window.__hideSplash = function () {
-          if (done) return;
+          if (done || window.__splashHold) return;
           var exitAt = (started ? runAt : Date.now()) + ANIM + HOLD;
           setTimeout(finish, Math.max(0, exitAt - Date.now()));
         };
+        window.__releaseSplash = function () { window.__splashHold = false; window.__hideSplash(); };
         var fontsReady = Promise.race([
           (document.fonts && document.fonts.load ? Promise.all([document.fonts.load("700 16px Manrope"), document.fonts.load("800 32px Manrope")]) : Promise.resolve()).catch(function () {}),
           new Promise(function (r) { setTimeout(r, 1500); })
@@ -168,7 +172,7 @@
           window.requestAnimationFrame(function () { window.requestAnimationFrame(start); });
         });
         setTimeout(start, 5000);
-        setTimeout(finish, 15000);
+        setTimeout(finish, hold ? 45000 : 15000);
       })();
     </script>
     <div id="root"></div>

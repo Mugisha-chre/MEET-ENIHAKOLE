@@ -649,6 +649,7 @@ export default function App() {
       }} />}
       {!location.pathname.startsWith("/room/") && !location.pathname.startsWith("/meeting/") && <InstallPwaButton />}
       <ToastHost />
+      <TextEntryManager />
     </AppContext.Provider>
   );
 }
@@ -758,8 +759,7 @@ function ProfileMenu({ user, onSignOut, onChangeAccount, circle = false }: { use
 }
 
 function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: () => void; onUpdated: (user: User) => void }) {
-  const [firstName, setFirstName] = useState(user.displayName.trim().split(/\s+/)[0] || "");
-  const [lastName, setLastName] = useState(user.displayName.trim().split(/\s+/).slice(1).join(" "));
+  const [fullName, setFullName] = useState(user.displayName.trim());
   const [photoData, setPhotoData] = useState("");
   const [photoPreview, setPhotoPreview] = useState(user.picture || "");
   const [busy, setBusy] = useState(false);
@@ -773,10 +773,10 @@ function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: (
   async function save(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (!firstName.trim() || !lastName.trim()) { setError("Enter your first and last name."); return; }
+    if (fullName.trim().split(/\s+/).filter(Boolean).length < 2) { setError("Enter your full name."); return; }
     setBusy(true); setError("");
     try {
-      let updated = (await api.updateProfile(firstName.trim(), lastName.trim())).user;
+      let updated = (await api.updateProfile(fullName.trim().replace(/\s+/g, " "))).user;
       if (photoData) updated = (await api.uploadProfilePicture(photoData)).user;
       onUpdated(updated);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update your profile."); }
@@ -786,7 +786,7 @@ function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: (
     <form className="auth-modal-content guest-modal-content auth-signup-mode profile-edit-content" onSubmit={save}>
       <div className="signup-avatar-slot">
         <button type="button" className="signup-avatar-button" onClick={() => inputRef.current?.click()} aria-label="Change profile photo">
-          <ProfilePhoto key={photoPreview ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={photoPreview || undefined} name={`${firstName} ${lastName}`.trim() || user.displayName} className="signup-avatar" size={256}/>
+          <ProfilePhoto key={photoPreview ? "photo" : Array.from(fullName.trim())[0]?.toUpperCase()} src={photoPreview || undefined} name={fullName.trim() || user.displayName} className="signup-avatar" size={256}/>
           <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
         </button>
         <input ref={inputRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }}/>
@@ -795,9 +795,17 @@ function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: (
       <h2>Edit profile</h2>
       <p className="modal-subtitle">Update the name and optional photo other participants see in prayers.</p>
       <div className="form-stack auth-email-form">
-        <div className="guest-modal-fields auth-signup-fields">
-          <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} maxLength={40} required autoComplete="given-name" placeholder="First name"/></label>
-          <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} maxLength={40} required autoComplete="family-name" placeholder="Last name"/></label>
+        <div className="guest-modal-fields auth-signup-fields profile-edit-fields profile-edit-mobile-fields">
+          <button type="button" className="profile-edit-field-row auth-field-wide" data-open-text-entry="profile-full-name-input" data-entry-title="Full name" data-entry-label="Full name" data-entry-description="This is the name other participants see in meetings and prayers." onClick={() => document.getElementById("profile-full-name-input")?.focus()}>
+            <span><small>Full name</small><b>{fullName || "Add your full name"}</b></span><ChevronRight size={19} aria-hidden="true"/>
+          </button>
+          <input id="profile-full-name-input" className="text-entry-proxy" value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={80} autoComplete="name" aria-label="Full name" data-text-required="true" data-entry-title="Full name" data-entry-label="Full name" data-entry-description="This is the name other participants see in meetings and prayers."/>
+          <div className="profile-edit-field-row profile-edit-field-static auth-field-wide">
+            <span><small>Email address</small><b>{user.email}</b></span>
+          </div>
+        </div>
+        <div className="guest-modal-fields auth-signup-fields profile-edit-desktop-fields">
+          <label className="auth-field-wide"><span>Full name</span><input value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={80} required autoComplete="name" placeholder="Full name"/></label>
           <label className="auth-field-wide"><span>Email address</span><input value={user.email} readOnly aria-readonly="true"/></label>
         </div>
         {error && <div className="inline-error" role="alert">{error}</div>}
@@ -882,7 +890,7 @@ const HELP_GUIDES: { id: string; icon: ReactNode; title: string; summary: string
   { id: "join", icon: <HeartHandshake size={18}/>, title: "Joining a prayer room", summary: "Enter a live or upcoming online prayer.", steps: [
     "Open Home from the sidebar (or the bottom bar on your phone) and find the prayer you want.",
     "Tap the card to open its details, then choose Join prayer. If the prayer has not started yet the room opens automatically at its scheduled time.",
-    "Login with Google, or continue as a guest with your first and last name. Guest access only works for that one prayer.",
+    "Login with Google, or continue as a guest with your full name. Guest access only works for that one prayer.",
     "Choose whether your camera and microphone should be on, then tap Join. You can change both once you are inside the room.",
   ] },
   { id: "invite", icon: <Link2 size={18}/>, title: "Using an invitation link", summary: "Open a link someone shared with you.", steps: [
@@ -1979,6 +1987,270 @@ function useBackClose(active: boolean, onClose: () => void, keep = false) {
   }, [active]);
 }
 
+type TextEntryTarget = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
+interface TextEntryRequest {
+  target: TextEntryTarget;
+  value: string;
+  title: string;
+  label: string;
+  description: string;
+  placeholder: string;
+  inputType: string;
+  inputMode: string;
+  autoCapitalize: string;
+  enterKeyHint: string;
+  spellCheck: boolean;
+  multiline: boolean;
+  maxLength: number;
+  minLength: number;
+  min: string;
+  max: string;
+  required: boolean;
+}
+
+/**
+ * Routes text fields through one dedicated full-screen editor instead of allowing
+ * a keyboard to resize or lift whichever modal/sheet happened to contain them.
+ * The original controlled field is updated with a native input event so its
+ * existing React onChange/save logic remains the source of truth.
+ */
+function TextEntryManager() {
+  const [entry, setEntry] = useState<TextEntryRequest | null>(null);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const updatePortalTarget = () => {
+      const fullscreen = document.fullscreenElement instanceof HTMLElement && document.fullscreenElement.classList.contains("conference-fullscreen-target")
+        ? document.fullscreenElement
+        : document.querySelector<HTMLElement>(".conference-fullscreen-target.is-pseudo-fullscreen");
+      setPortalTarget(fullscreen || document.body);
+    };
+    updatePortalTarget();
+    document.addEventListener("fullscreenchange", updatePortalTarget);
+    window.addEventListener("meet-pseudo-fullscreen-change", updatePortalTarget);
+    return () => {
+      document.removeEventListener("fullscreenchange", updatePortalTarget);
+      window.removeEventListener("meet-pseudo-fullscreen-change", updatePortalTarget);
+    };
+  }, []);
+
+  useEffect(() => {
+    const textInputTypes = new Set(["text", "email", "url", "search", "tel", "number"]);
+    const mobileQuery = window.matchMedia("(max-width: 720px)");
+    const canOpenEntry = (target: TextEntryTarget | null): target is TextEntryTarget => {
+      if (!mobileQuery.matches || !target) return false;
+      // Room chat composers are intentionally inline: they stay in the Messages tab
+      // and use the native keyboard without opening the app-wide text-entry screen.
+      if (target.closest("[data-inline-text-entry='true']")) return false;
+      if (target instanceof HTMLInputElement) return !target.disabled && !target.readOnly && textInputTypes.has(target.type);
+      if (target instanceof HTMLTextAreaElement) return !target.disabled && !target.readOnly;
+      return target.isContentEditable && target.classList.contains("chat-field");
+    };
+    const buildEntry = (target: TextEntryTarget, trigger?: HTMLElement) => {
+      if (!canOpenEntry(target)) return;
+
+      const isInput = target instanceof HTMLInputElement;
+      const isTextarea = target instanceof HTMLTextAreaElement;
+      const label = trigger?.dataset.entryLabel
+        || target.getAttribute("aria-label")
+        || target.closest("label")?.querySelector("span")?.textContent?.trim()
+        || target.closest("label")?.textContent?.trim()
+        || (target instanceof HTMLElement ? target.dataset.entryLabel : "")
+        || "Text";
+      const type = isInput ? target.type : "text";
+      const title = trigger?.dataset.entryTitle || target.getAttribute("data-entry-title") || label;
+      const description = trigger?.dataset.entryDescription || target.getAttribute("data-entry-description") || target.getAttribute("placeholder") || "";
+      const maxFromData = Number(target.getAttribute("data-text-max-length"));
+      setEntry({
+        target,
+        value: isInput || isTextarea ? target.value : target.textContent || "",
+        title,
+        label,
+        description,
+        placeholder: target.getAttribute("placeholder") || "",
+        inputType: type === "email" || type === "url" || type === "number" || type === "tel" ? type : "text",
+        inputMode: target.getAttribute("inputmode") || (type === "email" ? "email" : type === "number" ? "decimal" : type === "tel" ? "tel" : type === "url" ? "url" : "text"),
+        autoCapitalize: target.getAttribute("autocapitalize") || (type === "email" || type === "url" ? "none" : "sentences"),
+        enterKeyHint: target.getAttribute("enterkeyhint") || (type === "email" ? "done" : "done"),
+        spellCheck: target.getAttribute("spellcheck") !== "false",
+        multiline: isTextarea || target.classList.contains("chat-field"),
+        maxLength: target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+          ? target.maxLength
+          : (Number.isFinite(maxFromData) && maxFromData > 0 ? maxFromData : 2000),
+        minLength: isInput || isTextarea ? target.minLength : 0,
+        min: isInput ? target.min : "",
+        max: isInput ? target.max : "",
+        required: isInput || isTextarea ? (target.required || target.getAttribute("data-text-required") === "true") : false,
+      });
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      const source = event.target instanceof Element ? event.target : null;
+      if (!source || source.closest(".text-entry-screen")) return;
+      const trigger = source.closest<HTMLElement>("[data-open-text-entry]");
+      let target: TextEntryTarget | null = null;
+      if (trigger) {
+        const id = trigger.dataset.openTextEntry || "";
+        target = id ? document.getElementById(id) as TextEntryTarget | null : null;
+      } else {
+        target = source.closest("input, textarea, .chat-field") as TextEntryTarget | null;
+      }
+      if (!canOpenEntry(target)) return;
+      // Preserve rich meeting-note editing; it is a document editor, not a single text field.
+      if (target.closest(".meeting-notes-editor")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement) active.blur();
+      buildEntry(target, trigger || undefined);
+    };
+
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (!target || target.closest(".text-entry-screen") || target.closest(".meeting-notes-editor")) return;
+      const trigger = target.closest<HTMLElement>("[data-open-text-entry]");
+      const field = target.matches("input, textarea, .chat-field")
+        ? target as TextEntryTarget
+        : null;
+      if (!canOpenEntry(field)) return;
+      event.stopImmediatePropagation();
+      field.blur();
+      buildEntry(field, trigger || undefined);
+    };
+
+    const dismissOnDesktop = () => { if (!mobileQuery.matches) setEntry(null); };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    mobileQuery.addEventListener("change", dismissOnDesktop);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      mobileQuery.removeEventListener("change", dismissOnDesktop);
+    };
+  }, []);
+
+  const close = useCallback(() => setEntry(null), []);
+  const commit = useCallback((request: TextEntryRequest, value: string) => {
+    const target = request.target;
+    if (target.isConnected) {
+      if (target instanceof HTMLInputElement) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(target, value);
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if (target instanceof HTMLTextAreaElement) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+        setter?.call(target, value);
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        target.textContent = value;
+        target.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+      }
+    }
+    setEntry(null);
+  }, []);
+
+  return entry && portalTarget
+    ? createPortal(<TextEntryScreen key={`${entry.title}-${entry.label}`} request={entry} onClose={close} onSave={(value) => commit(entry, value)}/>, portalTarget)
+    : null;
+}
+
+function TextEntryScreen({ request, onClose, onSave }: { request: TextEntryRequest; onClose: () => void; onSave: (value: string) => void }) {
+  const screenRef = useRef<HTMLDivElement>(null);
+  const [value, setValue] = useState(request.value);
+  const [error, setError] = useState("");
+
+  useBackClose(true, onClose);
+
+  useEffect(() => {
+    document.body.classList.add("text-entry-open");
+    const measure = () => {
+      const viewport = window.visualViewport;
+      const top = viewport ? viewport.offsetTop : 0;
+      const height = viewport ? viewport.height : window.innerHeight;
+      const screen = screenRef.current;
+      if (!screen) return;
+      screen.style.setProperty("--text-entry-top", `${Math.max(0, Math.round(top))}px`);
+      screen.style.setProperty("--text-entry-height", `${Math.max(1, Math.round(height))}px`);
+    };
+    measure();
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", measure, { passive: true });
+    viewport?.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure, { passive: true });
+    return () => {
+      viewport?.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+      document.body.classList.remove("text-entry-open");
+    };
+  }, []);
+
+  useEffect(() => {
+    const interceptEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", interceptEscape, true);
+    return () => window.removeEventListener("keydown", interceptEscape, true);
+  }, [onClose]);
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    const next = request.maxLength > 0 ? value.slice(0, request.maxLength) : value;
+    const trimmed = next.trim();
+    if (request.required && !trimmed) { setError(`${request.label} is required.`); return; }
+    if (request.minLength > 0 && trimmed.length < request.minLength) { setError(`Enter at least ${request.minLength} characters.`); return; }
+    if (request.inputType === "email" && trimmed && !/^\S+@\S+\.\S+$/.test(trimmed)) { setError("Enter a valid email address."); return; }
+    if (request.inputType === "number" && trimmed) {
+      const numeric = Number(trimmed);
+      if (!Number.isFinite(numeric)) { setError("Enter a valid number."); return; }
+      if (request.min && numeric < Number(request.min)) { setError(`Enter a number of at least ${request.min}.`); return; }
+      if (request.max && numeric > Number(request.max)) { setError(`Enter a number no greater than ${request.max}.`); return; }
+    }
+    onSave(next);
+  };
+
+  const sharedFieldProps = {
+    value,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setValue(event.target.value); setError(""); },
+    placeholder: request.placeholder,
+    maxLength: request.maxLength > 0 ? request.maxLength : undefined,
+    required: request.required,
+    autoCapitalize: request.autoCapitalize,
+    autoCorrect: request.inputType === "email" || request.inputType === "url" ? "off" as const : "on" as const,
+    spellCheck: request.spellCheck,
+    enterKeyHint: request.enterKeyHint as React.HTMLAttributes<HTMLInputElement>["enterKeyHint"],
+    inputMode: request.inputMode as React.HTMLAttributes<HTMLInputElement>["inputMode"],
+    autoFocus: true,
+  };
+
+  return <div ref={screenRef} className="text-entry-screen" role="dialog" aria-modal="true" aria-label={`Edit ${request.label}`}>
+    <form className="text-entry-form" onSubmit={save}>
+      <header className="text-entry-header">
+        <button type="button" className="text-entry-back" onClick={onClose} aria-label="Back"><ArrowLeft size={23}/></button>
+        <h1>{request.title}</h1>
+      </header>
+      <main className="text-entry-main">
+        {request.description && <p className="text-entry-description">{request.description}</p>}
+        <label className="text-entry-field">
+          <span>{request.label}</span>
+          {request.multiline
+            ? <textarea {...sharedFieldProps} rows={6} />
+            : <input {...sharedFieldProps} type={request.inputType} />}
+        </label>
+        {request.maxLength > 0 && <span className="text-entry-count">{value.length}/{request.maxLength}</span>}
+        {error && <div className="inline-error text-entry-error" role="alert">{error}</div>}
+      </main>
+      <footer className="text-entry-footer">
+        <button type="submit" className="button button-primary button-full text-entry-save">Save</button>
+      </footer>
+    </form>
+  </div>;
+}
+
+
 /** "prayer" or "meeting", so wording always follows the type of the session. */
 const kindOf = (item?: { meetingType?: string } | null) => (item?.meetingType === "prayer" ? "prayer" : "meeting");
 const IDENTITY_NEEDED_MESSAGE = "Choose Google or Guest to continue.";
@@ -2399,38 +2671,134 @@ type SeenInfo = { upTo: number; name: string; picture: string };
 /** Keeps the message panel above the on-screen keyboard: the space the keyboard takes from the visual viewport becomes --kb-inset. */
 function useKeyboardInset(active: boolean) {
   useEffect(() => {
-    const root = document.documentElement; const viewport = window.visualViewport;
-    if (!active || !viewport) { root.style.removeProperty("--kb-inset"); root.classList.remove("keyboard-visible"); return; }
-    let frame = 0;
-    let settleTimer = 0;
-    let baselineHeight = Math.max(viewport.height, window.innerHeight);
-    const update = () => {
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(settleTimer);
-      frame = window.requestAnimationFrame(() => {
-        const focused = document.activeElement instanceof HTMLElement && document.activeElement.matches("input,textarea,[contenteditable='true'],[contenteditable='plaintext-only']");
-        const viewportLoss = Math.max(0, baselineHeight - viewport.height - viewport.offsetTop);
-        const layoutLoss = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-        const inset = Math.max(viewportLoss, layoutLoss);
-        const visible = Boolean(focused && inset > 90);
-        if (!focused && viewport.height > baselineHeight - 40) baselineHeight = Math.max(viewport.height, window.innerHeight);
-        root.style.setProperty("--kb-inset", visible ? `${Math.round(inset)}px` : "0px");
-        root.classList.toggle("keyboard-visible", visible);
-        if (!visible) settleTimer = window.setTimeout(() => { root.style.setProperty("--kb-inset", "0px"); root.classList.remove("keyboard-visible"); baselineHeight = Math.max(viewport.height, window.innerHeight); }, 60);
-      });
+    const root = document.documentElement;
+    const viewport = window.visualViewport;
+    const reset = () => {
+      root.style.removeProperty("--kb-inset");
+      root.classList.remove("keyboard-visible");
     };
-    update();
-    viewport.addEventListener("resize", update, { passive: true });
-    const onFocusOut = () => { window.clearTimeout(settleTimer); settleTimer = window.setTimeout(update, 30); };
-    window.addEventListener("focusin", update);
-    window.addEventListener("focusout", onFocusOut);
-    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(settleTimer); viewport.removeEventListener("resize", update); window.removeEventListener("focusin", update); window.removeEventListener("focusout", onFocusOut); root.style.removeProperty("--kb-inset"); root.classList.remove("keyboard-visible"); };
+    if (!active || !viewport) { reset(); return; }
+
+    const mobileQuery = window.matchMedia("(max-width: 720px)");
+    let cleanupMode = () => {};
+
+    const attachMode = () => {
+      cleanupMode();
+      if (mobileQuery.matches) {
+        // Mobile: use a stable baseline and release the keyboard inset atomically
+        // to avoid the black flash when Android hides its native keyboard.
+        let frame = 0;
+        let releaseTimer = 0;
+        let baselineHeight = Math.max(window.innerHeight, viewport.height + viewport.offsetTop);
+        const resetMobile = () => {
+          root.style.setProperty("--kb-inset", "0px");
+          root.classList.remove("keyboard-visible");
+        };
+        const measure = () => {
+          const visibleBottom = viewport.height + viewport.offsetTop;
+          const layoutHeight = Math.max(baselineHeight, window.innerHeight);
+          const loss = Math.max(0, layoutHeight - visibleBottom);
+          const inset = loss > 90 ? Math.round(loss) : 0;
+          if (inset > 0) {
+            window.clearTimeout(releaseTimer);
+            root.style.setProperty("--kb-inset", `${inset}px`);
+            root.classList.add("keyboard-visible");
+          } else {
+            resetMobile();
+            baselineHeight = Math.max(window.innerHeight, visibleBottom);
+          }
+        };
+        const scheduleMeasure = () => {
+          window.cancelAnimationFrame(frame);
+          frame = window.requestAnimationFrame(measure);
+        };
+        const onFocusIn = () => {
+          window.clearTimeout(releaseTimer);
+          scheduleMeasure();
+        };
+        const onFocusOut = () => {
+          scheduleMeasure();
+          window.clearTimeout(releaseTimer);
+          releaseTimer = window.setTimeout(() => {
+            const focusedTextField = document.activeElement instanceof HTMLElement
+              && document.activeElement.matches("input, textarea, [contenteditable='true'], [contenteditable='plaintext-only']");
+            if (!focusedTextField) {
+              resetMobile();
+              baselineHeight = Math.max(window.innerHeight, viewport.height + viewport.offsetTop);
+            }
+          }, 900);
+        };
+
+        scheduleMeasure();
+        viewport.addEventListener("resize", scheduleMeasure, { passive: true });
+        viewport.addEventListener("scroll", scheduleMeasure, { passive: true });
+        window.addEventListener("resize", scheduleMeasure, { passive: true });
+        window.addEventListener("focusin", onFocusIn);
+        window.addEventListener("focusout", onFocusOut);
+        cleanupMode = () => {
+          window.cancelAnimationFrame(frame);
+          window.clearTimeout(releaseTimer);
+          viewport.removeEventListener("resize", scheduleMeasure);
+          viewport.removeEventListener("scroll", scheduleMeasure);
+          window.removeEventListener("resize", scheduleMeasure);
+          window.removeEventListener("focusin", onFocusIn);
+          window.removeEventListener("focusout", onFocusOut);
+          resetMobile();
+        };
+        return;
+      }
+
+      // Desktop/PC: preserve the pre-mobile-fix keyboard sizing behavior.
+      let frame = 0;
+      let settleTimer = 0;
+      let baselineHeight = Math.max(viewport.height, window.innerHeight);
+      const update = () => {
+        window.cancelAnimationFrame(frame);
+        window.clearTimeout(settleTimer);
+        frame = window.requestAnimationFrame(() => {
+          const focused = document.activeElement instanceof HTMLElement && document.activeElement.matches("input,textarea,[contenteditable='true'],[contenteditable='plaintext-only']");
+          const viewportLoss = Math.max(0, baselineHeight - viewport.height - viewport.offsetTop);
+          const layoutLoss = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+          const inset = Math.max(viewportLoss, layoutLoss);
+          const visible = Boolean(focused && inset > 90);
+          if (!focused && viewport.height > baselineHeight - 40) baselineHeight = Math.max(viewport.height, window.innerHeight);
+          root.style.setProperty("--kb-inset", visible ? `${Math.round(inset)}px` : "0px");
+          root.classList.toggle("keyboard-visible", visible);
+          if (!visible) settleTimer = window.setTimeout(() => {
+            root.style.setProperty("--kb-inset", "0px");
+            root.classList.remove("keyboard-visible");
+            baselineHeight = Math.max(viewport.height, window.innerHeight);
+          }, 60);
+        });
+      };
+      update();
+      viewport.addEventListener("resize", update, { passive: true });
+      window.addEventListener("focusin", update);
+      const onFocusOut = () => { window.clearTimeout(settleTimer); settleTimer = window.setTimeout(update, 30); };
+      window.addEventListener("focusout", onFocusOut);
+      cleanupMode = () => {
+        window.cancelAnimationFrame(frame);
+        window.clearTimeout(settleTimer);
+        viewport.removeEventListener("resize", update);
+        window.removeEventListener("focusin", update);
+        window.removeEventListener("focusout", onFocusOut);
+        reset();
+      };
+    };
+
+    attachMode();
+    mobileQuery.addEventListener("change", attachMode);
+    return () => {
+      mobileQuery.removeEventListener("change", attachMode);
+      cleanupMode();
+      reset();
+    };
   }, [active]);
 }
 
 /** Message box for chats. It is a plain-text editable area rather than an <input>, so phones do not draw their password / card / address
  *  autofill bar above the keyboard (that bar covered the field). Enter sends; Shift+Enter adds a line on desktop. */
-function ChatField({ placeholder, label, maxLength = 2000 }: { placeholder: string; label: string; maxLength?: number }) {
+const ChatField = memo(function ChatField({ placeholder, label, maxLength = 2000 }: { placeholder: string; label: string; maxLength?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const shiftRef = useRef(false);
   const clampContent = () => {
@@ -2459,13 +2827,16 @@ function ChatField({ placeholder, label, maxLength = 2000 }: { placeholder: stri
     el.addEventListener("beforeinput", onBeforeInput as EventListener);
     return () => el.removeEventListener("beforeinput", onBeforeInput as EventListener);
   }, [maxLength]);
-  return <div ref={ref} className="chat-field" role="textbox" aria-multiline="true" aria-label={label} data-placeholder={placeholder} contentEditable suppressContentEditableWarning enterKeyHint="send" inputMode="text" autoCapitalize="sentences" spellCheck
+  return <div ref={ref} className="chat-field" data-inline-text-entry="true" role="textbox" aria-multiline="true" aria-label={label} data-placeholder={placeholder} data-text-max-length={maxLength} contentEditable suppressContentEditableWarning enterKeyHint="send" inputMode="text" autoCapitalize="sentences" spellCheck
     onInput={clampContent}
     onKeyDown={(event) => { shiftRef.current = event.shiftKey; }}
     onKeyUp={() => { shiftRef.current = false; }}
-    onPaste={(event) => { event.preventDefault(); const text = event.clipboardData.getData("text/plain"); if (text) document.execCommand("insertText", false, text); }}
+    onPaste={(event) => { event.preventDefault(); const text = event.clipboardData.getData("text/plain").slice(0, maxLength); if (text) document.execCommand("insertText", false, text); }}
     onFocus={() => { /* Native visual-viewport resizing handles the keyboard without forcing a scroll or React update. */ }}/>
-}
+}, (previous, next) => window.matchMedia("(max-width: 720px)").matches
+  && previous.placeholder === next.placeholder
+  && previous.label === next.label
+  && previous.maxLength === next.maxLength);
 
 /** "Seen by" row under your message: up to four small avatars, then +N for everyone else. */
 function SeenStrip({ people, single = false }: { people: SeenPerson[]; single?: boolean }) {
@@ -3882,7 +4253,14 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
   useBackClose(moreOpen, () => setMoreOpen(false));
   useBackClose(reactionsOpen, () => setReactionsOpen(false));
   useBackClose(notesOpen, () => setNotesOpen(false));
-  useBackClose(messagesOpen, () => setMessagesOpen(false));
+  const closeMessages = useCallback(() => {
+    if (window.matchMedia("(max-width: 720px)").matches) {
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && focused.closest(".messages-modal")) focused.blur();
+    }
+    setMessagesOpen(false);
+  }, []);
+  useBackClose(messagesOpen, closeMessages);
   useBackClose(peopleOpen, () => setPeopleOpen(false));
   useBackClose(Boolean(directContact), () => setDirectContact(null));
   const [moreView, setMoreView] = useState<"actions" | "reactions">("actions");
@@ -4362,7 +4740,16 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     return () => document.removeEventListener("fullscreenchange", onFullscreen);
   }, []);
 
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [chatMessages.length, messagesOpen]);
+  useEffect(() => {
+    const end = chatEndRef.current;
+    if (!end) return;
+    if (window.matchMedia("(max-width: 720px)").matches) {
+      const list = end.parentElement;
+      if (list) list.scrollTop = list.scrollHeight;
+    } else {
+      end.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [chatMessages.length, messagesOpen]);
   useKeyboardInset(messagesOpen || Boolean(directContact) || notesOpen);
 
   // "Seen by": while the room messages are open, tell everyone how far we have read. Others see our avatar under their last message we saw.
@@ -4427,11 +4814,11 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
 
   useEffect(() => {
     if (isActive) return;
-    setMessagesOpen(false);
+    closeMessages();
     setReactionsOpen(false);
     setDeviceMenu(null);
     setMediaModal(null);
-  }, [isActive]);
+  }, [isActive, closeMessages]);
 
   // New message from someone else: play a tone and show a 4 second pop-up with the message at the bottom of the call.
   useEffect(() => {
@@ -4633,7 +5020,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     setPrivateLoading(true);
     setDirectContact(contact);
     setPeopleOpen(false);
-    setMessagesOpen(false);
+    closeMessages();
     setNotesOpen(false);
   }
   function openPrivateContact(contact: DirectContact) {
@@ -4642,7 +5029,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     setDirectContact(contact);
     setPrivateNotices((current) => current.filter((item) => item.userId !== contact.userId));
     setPeopleOpen(false);
-    setMessagesOpen(false);
+    closeMessages();
     setNotesOpen(false);
   }
   async function sendPrivateMessage(event: FormEvent) {
@@ -5088,8 +5475,14 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     const editor = form.querySelector<HTMLElement>(".chat-field");
     const message = (editor?.textContent || "").trim();
     if (!message || isSending) return;
-    try { await send(message); if (editor) editor.textContent = ""; }
-    catch { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Could not send that message. Please retry." } })); }
+    try {
+      await send(message);
+      // Clear only the exact text that was submitted; do not erase anything a
+      // participant may have started typing while the network request was pending.
+      if (editor && editor.textContent?.trim() === message) editor.textContent = "";
+    } catch {
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Could not send that message. Please retry." } }));
+    }
   }
   async function toggleFullscreen(silent = false, enterOnly = false) {
     // Background taps may only ENTER fullscreen; leaving is reserved for the fullscreen button (or Esc).
@@ -5228,7 +5621,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
   };
   // Opening any tab (messages, people, notes, a private chat…) closes the emoji picker straight away.
   useEffect(() => { if (messagesOpen || peopleOpen || notesOpen || directContact) setReactionsOpen(false); }, [messagesOpen, peopleOpen, notesOpen, directContact]);
-  const openPeopleTab = () => { setPeopleViewTab("people"); setPeopleOpen(true); setMessagesOpen(false); setDirectContact(null); setNotesOpen(false); };
+  const openPeopleTab = () => { setPeopleViewTab("people"); setPeopleOpen(true); closeMessages(); setDirectContact(null); setNotesOpen(false); };
   const copyInviteLink = () => {
     const url = `${window.location.origin}/share/${encodeURIComponent(meeting.slug)}`;
     const done = () => window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: `${kindOf(meeting) === "prayer" ? "Prayer" : "Meeting"} link copied.` } }));
@@ -5248,7 +5641,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
       !isMicrophoneEnabled && { id: "mic", text: "Want to speak? Your microphone is off. Turn it on with the microphone button.", actionLabel: "Turn on microphone", onAction: () => void toggleMedia("microphone") },
       pip.supported && !pip.active && { id: "pip", text: "Need another app? Tap PiP at the top to keep the call floating while you use it.", actionLabel: "Float the call", onAction: () => void pip.toggle() },
       !standalone && (Boolean(installEvent) || isIos) && { id: "install", text: installEvent ? "Install MEET ENIHAKOLE for faster joining and a steadier call." : "Install MEET ENIHAKOLE: tap Share in Safari, then Add to Home Screen.", actionLabel: installEvent ? "Install app" : undefined, onAction: installEvent ? () => { void installEvent.prompt().catch(() => undefined); (window as unknown as { __pwaPrompt?: Event }).__pwaPrompt = undefined; } : undefined },
-      { id: "notes", text: "Write prayer points together in shared Notes. Swipe the call bar to find it.", actionLabel: "Open notes", onAction: () => { setNotesOpen(true); setMessagesOpen(false); setPeopleOpen(false); } },
+      { id: "notes", text: "Write prayer points together in shared Notes. Swipe the call bar to find it.", actionLabel: "Open notes", onAction: () => { setNotesOpen(true); closeMessages(); setPeopleOpen(false); } },
       { id: "reactions", text: "Send a quick 🙏 or 👏 with the emoji button without interrupting anyone.", actionLabel: "Open reactions", onAction: () => { setMoreOpen(false); setReactionsOpen(true); } },
       role !== "host" && { id: "hand", text: "Swipe the call bar to find Raise hand when you would like to speak." },
       { id: "private", text: "You can send someone a private message from the People tab.", actionLabel: "Open people", onAction: openPeopleTab },
@@ -5339,10 +5732,10 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
                 <RdButton label={isCameraEnabled ? "Turn camera off" : "Turn camera on"} on={isCameraEnabled} onClick={() => void toggleMedia("camera")} icon={<RdCameraIcon off={!isCameraEnabled}/>}/>
                 <button type="button" data-popover="videoinput" className="rd-chevron" onClick={() => setDeviceMenu(deviceMenu === "videoinput" ? null : "videoinput")} aria-label="Choose camera" title="Choose camera"><ChevronDown size={11} strokeWidth={3}/></button>
               </div>,
-              <div className="rd-slot" key="people"><RdButton label="See who is in the meeting" on={peopleOpen} onClick={() => { setPeopleViewTab("people"); setPeopleOpen(true); setMessagesOpen(false); setDirectContact(null); setNotesOpen(false); }} icon={<Users size={24} strokeWidth={2.2}/>} badge={<i className="rd-badge rd-badge-count">{peopleCount}</i>}/></div>,
+              <div className="rd-slot" key="people"><RdButton label="See who is in the meeting" on={peopleOpen} onClick={() => { setPeopleViewTab("people"); setPeopleOpen(true); closeMessages(); setDirectContact(null); setNotesOpen(false); }} icon={<Users size={24} strokeWidth={2.2}/>} badge={<i className="rd-badge rd-badge-count">{peopleCount}</i>}/></div>,
               <div className="rd-slot" key="hand"><RdButton label={handRaised ? "Lower your hand" : "Raise your hand"} on={handRaised} onClick={() => { void toggleHand(); }} icon={<Hand size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="share"><RdButton label={isScreenShareEnabled ? "Stop sharing screen" : "Share screen"} on={isScreenShareEnabled} onClick={() => { void toggleScreenShare(); }} icon={<RdShareIcon/>}/></div>,
-              <div className="rd-slot" key="notes"><RdButton label="Open collaborative meeting notes" onClick={() => { setNotesOpen(true); setMessagesOpen(false); setPeopleOpen(false); setDirectContact(null); }} icon={<FileText size={24} strokeWidth={2.2}/>}/></div>,
+              <div className="rd-slot" key="notes"><RdButton label="Open collaborative meeting notes" onClick={() => { setNotesOpen(true); closeMessages(); setPeopleOpen(false); setDirectContact(null); }} icon={<FileText size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="link"><RdButton label={kindOf(meeting) === "prayer" ? "Copy prayer link" : "Copy meeting link"} onClick={copyInviteLink} icon={<Link2 size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="quality"><RdButton label="Choose camera video quality" on={videoQualityMenuOpen} onClick={() => { setVideoQualityMenuOpen(true); setDeviceMenu(null); }} icon={<Settings2 size={24} strokeWidth={2.2}/>}/></div>,
               RECORDING_UI_ENABLED && role === "host" && <div className="rd-slot" key="record"><RdButton label={recordingState?.status === "recording" ? "Stop audio recording" : recordingState?.status === "failed" && recordingState.canRetry ? "Retry audio upload" : "Start audio-only recording"} on={recordingState?.status === "recording"} disabled={recordingBusy || recordingState?.status === "uploading" || recordingState?.status === "consent_pending"} onClick={() => recordingState?.status === "recording" ? void stopRecording() : recordingState?.status === "uploading" || recordingState?.status === "consent_pending" ? undefined : recordingState?.status === "failed" && recordingState.canRetry ? void retryRecordingUpload() : void startRecording()} icon={recordingBusy ? <LoaderCircle size={24} className="spin"/> : <span className="meeting-recording-dot rd-record-dot"/>}/></div>,
@@ -5366,7 +5759,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
           {moreView === "reactions" ? <EmojiRow className="rd-more-emojis rd-emoji-row">{emojiOrder.map((emoji) => <button type="button" key={emoji} onClick={() => { void react(emoji); setMoreOpen(false); }} aria-label={`Send ${emoji}`}><PickerEmoji emoji={emoji}/></button>)}</EmojiRow> : <div className="rd-more-grid">
             <RdButton label={handRaised ? "Lower your hand" : "Raise your hand"} on={handRaised} onClick={() => { void toggleHand(); setMoreOpen(false); }} icon={<Hand size={24} strokeWidth={2.2}/>}/>
             <RdButton label={isScreenShareEnabled ? "Stop sharing screen" : "Share screen"} on={isScreenShareEnabled} onClick={() => { setMoreOpen(false); void toggleScreenShare(); }} icon={<RdShareIcon/>}/>
-            <RdButton label="Open collaborative meeting notes" onClick={() => { setMoreOpen(false); setNotesOpen(true); setMessagesOpen(false); setPeopleOpen(false); setDirectContact(null); }} icon={<FileText size={24} strokeWidth={2.2}/>}/>
+            <RdButton label="Open collaborative meeting notes" onClick={() => { setMoreOpen(false); setNotesOpen(true); closeMessages(); setPeopleOpen(false); setDirectContact(null); }} icon={<FileText size={24} strokeWidth={2.2}/>}/>
             <RdButton label={kindOf(meeting) === "prayer" ? "Copy prayer link" : "Copy meeting link"} onClick={() => { setMoreOpen(false); copyInviteLink(); }} icon={<Link2 size={24} strokeWidth={2.2}/>}/>
             <RdButton label="Choose camera video quality" on={videoQualityMenuOpen} onClick={() => { setMoreOpen(false); setVideoQualityMenuOpen(true); setDeviceMenu(null); }} icon={<Settings2 size={24} strokeWidth={2.2}/>}/>
             {RECORDING_UI_ENABLED && role === "host" && <RdButton label={recordingState?.status === "recording" ? "Stop audio recording" : recordingState?.status === "failed" && recordingState.canRetry ? "Retry audio upload" : "Start audio-only recording"} on={recordingState?.status === "recording"} disabled={recordingBusy || recordingState?.status === "uploading" || recordingState?.status === "consent_pending"} onClick={() => recordingState?.status === "recording" ? void stopRecording() : recordingState?.status === "uploading" || recordingState?.status === "consent_pending" ? undefined : recordingState?.status === "failed" && recordingState.canRetry ? void retryRecordingUpload() : void startRecording()} icon={recordingBusy ? <LoaderCircle size={24} className="spin"/> : <span className="meeting-recording-dot rd-record-dot"/>}/>}
@@ -5418,7 +5811,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     />}
     {RECORDING_UI_ENABLED && recordingState?.status === "consent_pending" && recordingState.myDecision === "pending" && <div className="recording-consent-backdrop" role="presentation"><section className="recording-consent-modal" role="dialog" aria-modal="true" aria-labelledby="recording-consent-title"><span className="recording-consent-icon"><AudioLines size={24}/></span><p className="section-overline">MEETING AUDIO RECORDING REQUEST</p><h2 id="recording-consent-title">The host would like to record</h2><p>The recording captures synchronized audio from the connected participants. No camera video is recorded. Your choice is saved with the meeting record. You can decline; recording will not begin unless everyone currently connected accepts.</p><div className="recording-consent-list">{recordingState.consents.map((item) => <span key={item.identity}><b>{item.displayName}</b><small>{item.decision === "accepted" ? "Accepted" : item.decision === "declined" ? "Declined" : "Awaiting response"}</small></span>)}</div><div className="recording-consent-actions"><button type="button" className="button button-soft" disabled={recordingConsentBusy} onClick={() => void respondToRecordingConsent(false)}>Decline</button><button type="button" className="button button-primary" disabled={recordingConsentBusy} onClick={() => void respondToRecordingConsent(true)}>{recordingConsentBusy ? "Saving…" : "I consent"}</button></div></section></div>}
     {notesOpen && <div className="messages-modal-backdrop meeting-notes-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setNotesOpen(false); }}><section className="messages-modal meeting-notes-modal" role="dialog" aria-modal="true" aria-label="Collaborative meeting notes"><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setNotesOpen(false)} aria-label="Back to call"><ArrowLeft size={18}/></button><div className="meeting-panel-heading"><b>Meeting notes</b><small>{meeting.title}</small></div><button className="room-icon-button" onClick={() => setNotesOpen(false)} aria-label="Close notes"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab" onClick={() => { setNotesOpen(false); setMessagesOpen(true); }}>Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setNotesOpen(false); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab" onClick={() => { setNotesOpen(false); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page">Notes</button></nav><div className="meeting-notes-body"><div className="meeting-notes-scroll-content"><label className="meeting-notes-title-label">Note title<input value={notesTitle} onChange={(event) => updateMeetingNotesTitle(event.target.value)} onBlur={() => { if (notesDirtyRef.current && !notesConflict) void saveMeetingNotes(); }} maxLength={120} aria-label="Meeting notes title"/></label><div className="meeting-notes-toolbar" role="toolbar" aria-label="Note formatting"><button type="button" title="Bold" aria-label="Bold" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("bold")}><Bold size={16}/></button><button type="button" title="Italic" aria-label="Italic" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("italic")}><Italic size={16}/></button><button type="button" title="Underline" aria-label="Underline" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("underline")}><Underline size={16}/></button><button type="button" title="Heading 1" aria-label="Heading 1" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("formatBlock", "<h1>")}><Heading1 size={16}/></button><button type="button" title="Heading 2" aria-label="Heading 2" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("formatBlock", "<h2>")}><Heading2 size={16}/></button><button type="button" title="Bulleted list" aria-label="Bulleted list" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("insertUnorderedList")}><List size={16}/></button><button type="button" title="Numbered list" aria-label="Numbered list" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("insertOrderedList")}><ListOrdered size={16}/></button><button type="button" title="Indent" aria-label="Indent" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("indent")}><IndentIncrease size={16}/></button><button type="button" title="Outdent" aria-label="Outdent" onMouseDown={(event) => event.preventDefault()} onClick={() => formatNote("outdent")}><IndentDecrease size={16}/></button></div>{notesLoading ? <div className="meeting-notes-loading"><LoaderCircle size={22} className="spin"/> Loading notes…</div> : <div ref={notesEditorRef} className="meeting-notes-editor" contentEditable suppressContentEditableWarning role="textbox" aria-label="Collaborative meeting notes editor" aria-multiline="true" data-placeholder="Capture decisions, action items, and key points together…" onInput={(event) => updateMeetingNotes(event.currentTarget.innerHTML)} onBlur={() => { if (notesDirtyRef.current && !notesConflict) void saveMeetingNotes(); }}></div>}{notesError && <div className="meeting-notes-error" role="alert">{notesError}{notesConflict && <div className="meeting-notes-conflict-actions"><button type="button" onClick={() => void loadMeetingNotes(true)}>Load latest</button><button type="button" onClick={() => void saveMeetingNotes(true)}>Keep my version</button></div>}</div>}</div><div className="meeting-notes-footer"><span className="meeting-notes-save-state">{notesSaving ? "Saving…" : notesDirty ? "Unsaved changes" : notesUpdatedBy ? `Saved · ${notesUpdatedBy}` : "Saved for meeting participants"}</span><button type="button" className="button button-soft button-small" onClick={exportNotesPdf}><Download size={15}/> Export PDF</button><button type="button" className="button button-primary button-small" onClick={() => void saveMeetingNotes(notesConflict)} disabled={!notesDirty || notesSaving}><Check size={15}/> Save now</button></div></div></section></div>}
-    {messagesOpen && <div className="messages-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMessagesOpen(false); }}><section className="messages-modal" role="dialog" aria-modal="true" aria-label="Meeting messages"><header className="messages-modal-header"><button className="room-icon-button" onClick={() => setMessagesOpen(false)} aria-label="Back to call"><ArrowLeft size={18}/></button><div className="meeting-panel-heading"><b>Meeting messages</b><small>Chat with everyone in this room</small></div><button className="room-icon-button" onClick={() => setMessagesOpen(false)} aria-label="Close messages"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page">Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab" onClick={() => { setMessagesOpen(false); setNotesOpen(true); }}>Notes</button></nav><div className="messages-modal-body">{chatMessages.length === 0 ? <div className="messages-empty"><MessageCircle size={25}/><b>No messages yet</b><span>Send a note to everyone in this {kindOf(meeting)}.</span></div> : chatMessages.map((message, index) => {
+    {messagesOpen && <div className="messages-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeMessages(); }}><section className="messages-modal" role="dialog" aria-modal="true" aria-label="Meeting messages"><header className="messages-modal-header"><button className="room-icon-button" onClick={closeMessages} aria-label="Back to call"><ArrowLeft size={18}/></button><div className="meeting-panel-heading"><b>Meeting messages</b><small>Chat with everyone in this room</small></div><button className="room-icon-button" onClick={closeMessages} aria-label="Close messages"><X size={18}/></button></header><nav className="meeting-panel-tabs" aria-label="Meeting tools"><button type="button" className="meeting-panel-tab meeting-panel-tab-active" aria-current="page">Messages</button><button type="button" className="meeting-panel-tab" onClick={() => { closeMessages(); setPeopleViewTab("people"); setPeopleOpen(true); }}>People</button><button type="button" className="meeting-panel-tab" onClick={() => { closeMessages(); setPeopleViewTab("private"); setPeopleOpen(true); }}>Private chats</button><button type="button" className="meeting-panel-tab" onClick={() => { closeMessages(); setNotesOpen(true); }}>Notes</button></nav><div className="messages-modal-body">{chatMessages.length === 0 ? <div className="messages-empty"><MessageCircle size={25}/><b>No messages yet</b><span>Send a note to everyone in this {kindOf(meeting)}.</span></div> : chatMessages.map((message, index) => {
           const own = message.from?.identity === localIdentity;
           const senderName = message.from?.name || (own ? "You" : "Choir guest");
           const prevSender = chatMessages[index - 1]?.from?.identity;
@@ -5533,16 +5926,14 @@ function SwitchProfileModal({ user, error, onClose, onGoogleCredential, onGuest 
   </Modal>;
 }
 
-/** Asks a guest for first and last name (one field each). Works as a bottom sheet on phones through the shared Modal. */
+/** Asks a guest for their full name (one field). Works as a bottom sheet on phones through the shared Modal. */
 function GuestNameModal({ initialName, onClose, onSave }: { initialName: string; onClose: () => void; onSave: (displayName: string) => Promise<void> }) {
-  const parts = initialName.trim().split(/\s+/).filter(Boolean);
-  const [firstName, setFirstName] = useState(parts[0] || "");
-  const [lastName, setLastName] = useState(parts.slice(1).join(" "));
+  const [fullNameInput, setFullNameInput] = useState(initialName.trim());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const clean = (value: string) => value.replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
-  const fullName = [clean(firstName), clean(lastName)].filter(Boolean).join(" ");
-  const ready = Boolean(clean(firstName)) && Boolean(clean(lastName));
+  const fullName = clean(fullNameInput);
+  const ready = fullName.split(" ").filter(Boolean).length >= 2;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready || saving) return;
@@ -5552,13 +5943,12 @@ function GuestNameModal({ initialName, onClose, onSave }: { initialName: string;
   }
   return <Modal onClose={onClose} wide={false} closable>
     <form className="auth-modal-content guest-modal-content" onSubmit={(event) => void submit(event)} noValidate>
-      <div className="guest-modal-avatar-slot" aria-hidden="true">{clean(firstName) ? <ProfilePhoto key={Array.from(clean(firstName))[0]?.toUpperCase()} name={clean(firstName)} className="guest-modal-avatar" size={160}/> : null}</div>
+      <div className="guest-modal-avatar-slot" aria-hidden="true">{fullName ? <ProfilePhoto key={Array.from(fullName)[0]?.toUpperCase()} name={fullName} className="guest-modal-avatar" size={160}/> : null}</div>
       <p className="section-overline">CONTINUE AS GUEST</p>
       <h2>What should we call you?</h2>
       <p className="modal-subtitle">Your name is shown to everyone in the room. No account or email is required.</p>
       <div className="guest-modal-fields">
-        <label htmlFor="guest-first-name"><span>First name</span><input id="guest-first-name" value={firstName} onChange={(event) => setFirstName(event.target.value)} placeholder="e.g. Mugisha" autoComplete="given-name" maxLength={40} autoFocus/></label>
-        <label htmlFor="guest-last-name"><span>Last name</span><input id="guest-last-name" value={lastName} onChange={(event) => setLastName(event.target.value)} placeholder="e.g. Chretien" autoComplete="family-name" maxLength={40}/></label>
+        <label htmlFor="guest-full-name" className="auth-field-wide"><span>Full name</span><input id="guest-full-name" value={fullNameInput} onChange={(event) => setFullNameInput(event.target.value)} placeholder="e.g. Mugisha Chretien" autoComplete="name" maxLength={80} autoFocus/></label>
       </div>
       {error && <div className="inline-error" role="alert">{error}</div>}
       <button type="submit" className="button button-primary button-full guest-modal-save" disabled={!ready || saving}>{saving ? <><LoaderCircle size={16} className="spin"/> Saving…</> : "Save"}</button>
@@ -5568,6 +5958,8 @@ function GuestNameModal({ initialName, onClose, onSave }: { initialName: string;
 }
 
 const linkVerifications = new Map<string, ReturnType<typeof api.verifyEmailLink>>();
+/** Lets the startup splash go once the email-link sign-in has finished (it is held for /auth/verify so no interim screen shows). */
+const releaseSplash = () => { window.requestAnimationFrame(() => window.requestAnimationFrame(() => (window as unknown as { __releaseSplash?: () => void }).__releaseSplash?.())); };
 /** Opened from the sign-in link in the email: signs an existing account in straight away, or asks a new person for their name. */
 function AuthVerifyPage() {
   const { completeAuth } = useAppContext();
@@ -5576,11 +5968,11 @@ function AuthVerifyPage() {
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [ticket, setTicket] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [fullName, setFullName] = useState("");
   const [busy, setBusy] = useState(false);
   const [photoData, setPhotoData] = useState("");
   const photoRef = useRef<HTMLInputElement>(null);
+  const nameReady = fullName.trim().split(/\s+/).filter(Boolean).length >= 2;
   const completeRef = useRef(completeAuth);
   completeRef.current = completeAuth;
   useEffect(() => {
@@ -5594,11 +5986,13 @@ function AuthVerifyPage() {
     if (!pending) { pending = api.verifyEmailLink(token); linkVerifications.set(token, pending); }
     pending.then(async (result) => {
       if (cancelled) return;
-      if ("needsProfile" in result) { setTicket(result.ticket); setEmail(result.email); setState("profile"); return; }
+      if ("needsProfile" in result) { setTicket(result.ticket); setEmail(result.email); setState("profile"); releaseSplash(); return; }
       await preloadPhotoBriefly(result.user.picture, 512, 1200);
       completeRef.current(result.user, result.token);
       navigate("/", { replace: true });
-    }).catch((cause) => { if (cancelled) return; setError(cause instanceof Error ? cause.message : "Could not verify your sign-in link."); setState("error"); });
+      // The splash stays up for the whole sign-in and only lifts once the signed-in home page is on screen.
+      releaseSplash();
+    }).catch((cause) => { if (cancelled) return; setError(cause instanceof Error ? cause.message : "Could not verify your sign-in link."); setState("error"); releaseSplash(); });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -5609,10 +6003,10 @@ function AuthVerifyPage() {
   }
   async function finish(event: FormEvent) {
     event.preventDefault();
-    if (busy || !firstName.trim() || !lastName.trim()) return;
+    if (busy || !nameReady) return;
     setBusy(true); setError("");
     try {
-      const result = await api.completeEmailSignup(email, ticket, firstName.trim(), lastName.trim());
+      const result = await api.completeEmailSignup(email, ticket, fullName.trim().replace(/\s+/g, " "));
       let user = result.user;
       if (photoData) {
         try { user = (await api.uploadProfilePicture(photoData, result.token)).user; }
@@ -5620,6 +6014,7 @@ function AuthVerifyPage() {
       }
       completeAuth(user, result.token);
       navigate("/", { replace: true });
+      releaseSplash();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create your account."); }
     finally { setBusy(false); }
   }
@@ -5628,17 +6023,16 @@ function AuthVerifyPage() {
   return <Modal onClose={() => navigate("/", { replace: true })} wide={false}>
     <div className="auth-modal-content guest-modal-content auth-signup-mode"><div className="signup-avatar-slot">
       <button type="button" className="signup-avatar-button" onClick={() => photoRef.current?.click()} aria-label={photoData ? "Change profile photo" : "Add profile photo"}>
-        {photoData || firstName.trim() ? <ProfilePhoto key={photoData ? "photo" : Array.from(firstName.trim())[0]?.toUpperCase()} src={photoData || undefined} name={firstName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
+        {photoData || fullName.trim() ? <ProfilePhoto key={photoData ? "photo" : Array.from(fullName.trim())[0]?.toUpperCase()} src={photoData || undefined} name={fullName.trim() || "Guest"} className="signup-avatar" size={256}/> : <span className="signup-avatar signup-avatar-empty"><UserRound size={44} strokeWidth={1.6}/></span>}
         <span className="signup-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
       </button>
       <input ref={photoRef} className="visually-hidden-date-value" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choosePhoto(file); }}/>
-    </div><p className="section-overline">EMAIL VERIFIED</p><h2>One last step</h2><p className="modal-subtitle">Tell us your name. A profile photo is optional.</p>
+    </div><p className="section-overline">EMAIL VERIFIED</p><h2>One last step</h2><p className="modal-subtitle">Enter your full name. A profile photo is optional.</p>
       <form className="form-stack auth-email-form" onSubmit={(event) => void finish(event)} noValidate>
         <div className="guest-modal-fields auth-signup-fields">
-          <label><span>First name</span><input value={firstName} onChange={(event) => setFirstName(event.target.value)} autoComplete="given-name" placeholder="First name" maxLength={40}/></label>
-          <label><span>Last name</span><input value={lastName} onChange={(event) => setLastName(event.target.value)} autoComplete="family-name" placeholder="Last name" maxLength={40}/></label>
+          <label className="auth-field-wide"><span>Full name</span><input value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" placeholder="Full name" maxLength={80} autoFocus/></label>
         </div>
-        <button type="submit" className="button button-primary button-full" disabled={busy || !firstName.trim() || !lastName.trim()}>{busy ? <><LoaderCircle size={16} className="spin"/> Creating account…</> : "Create account"}</button>
+        <button type="submit" className="button button-primary button-full" disabled={busy || !nameReady}>{busy ? <><LoaderCircle size={16} className="spin"/> Creating account…</> : "Create account"}</button>
         {error && <div className="inline-error" role="alert">{error}</div>}
       </form>
       <p className="auth-legal"><ShieldCheck size={13}/> Join, schedule and manage meetings. A profile photo is optional.</p>
@@ -5713,7 +6107,7 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
       await api.requestEmailLink(email.trim(), pollSecretRef.current);
       setResendIn(30);
       setStep("sent");
-      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Sign-in link sent. Check your inbox." } }));
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Activation link sent." } }));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not send the sign-in link."); }
     finally { setBusy(false); }
   }
@@ -5725,15 +6119,15 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
       pollSecretRef.current = randomHex(24);
       await api.requestEmailLink(email.trim(), pollSecretRef.current);
       setResendIn(30);
-      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new sign-in link has been sent." } }));
+      window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "A new activation link has been sent." } }));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resend the link."); }
     finally { setBusy(false); }
   }
 
   const showEmailFlow = !currentName && step !== "choose";
-  const heading = currentName ? "Change account" : step === "sent" ? "Check your email" : step === "email" ? (returning ? "Continue with email" : "Create your account") : "Good to have you here.";
+  const heading = currentName ? "Change account" : step === "sent" ? "Check your inbox" : step === "email" ? (returning ? "Continue with email" : "Create your account") : "Good to have you here.";
   const subtitle = currentName ? "Choose another Google account to switch. Closing this keeps your current account active."
-    : step === "sent" ? `We sent a sign-in link to ${email.trim()}. Tap it to continue. It expires in 15 minutes.`
+    : step === "sent" ? `Click the activation link we sent to ${email.trim()}.`
     : step === "email" ? "Enter your email address and we will send you a sign-in link."
     : "Continue with Google, or use your email address.";
   return <Modal onClose={onClose} wide={false} closable>
@@ -5745,7 +6139,6 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
           <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("choose"); setError(""); }}>Back</button>
         </>}
         {step === "sent" && <>
-          <div className="auth-link-sent" role="status"><LoaderCircle size={15} className="spin"/> Waiting for you to open the link…</div>
           <button type="button" className="text-action centered-action" disabled={busy || resendIn > 0} onClick={() => void resendLink()}>{resendIn > 0 ? `Resend link in ${resendIn}s` : "Resend link"}</button>
           <button type="button" className="text-action centered-action" disabled={busy} onClick={() => { setStep("email"); setError(""); }}>Change email</button>
         </>}

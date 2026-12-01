@@ -163,10 +163,10 @@ export const api = {
     request<{ token: string; user: User; isNewUser?: boolean; email?: string } | { needsProfile: true; ticket: string; email: string }>("/auth/register/verify-link", { method: "POST", body: JSON.stringify({ token }) }),
   emailLinkStatus: (email: string, pollSecret: string) =>
     request<{ status: "waiting" } | { status: "approved"; token: string; user: User }>("/auth/register/link-status", { method: "POST", body: JSON.stringify({ email, pollSecret }) }),
-  completeEmailSignup: (email: string, ticket: string, firstName: string, lastName: string) =>
-    request<{ token: string; user: User; isNewUser: boolean }>("/auth/register/complete", { method: "POST", body: JSON.stringify({ email, ticket, firstName, lastName }) }),
+  completeEmailSignup: (email: string, ticket: string, fullName: string) =>
+    request<{ token: string; user: User; isNewUser: boolean }>("/auth/register/complete", { method: "POST", body: JSON.stringify({ email, ticket, fullName }) }),
   me: () => request<{ user: User; token?: string }>("/auth/me"),
-  updateProfile: (firstName: string, lastName: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ firstName, lastName }) }),
+  updateProfile: (fullName: string) => request<{ user: User }>("/auth/profile", { method: "PATCH", body: JSON.stringify({ fullName }) }),
   uploadProfilePicture: (dataUrl: string, accessToken?: string) => request<{ user: User }>("/auth/profile-picture", { method: "POST", body: JSON.stringify({ dataUrl }) }, accessToken),
   sessionHeartbeat: () => request<{ success: boolean }>("/auth/session-heartbeat", { method: "POST" }),
   logout: () => request<{ success: boolean }>("/auth/logout", { method: "POST" }),

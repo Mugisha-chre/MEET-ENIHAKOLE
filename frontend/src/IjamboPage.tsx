@@ -80,7 +80,11 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
   return (
     <article className={`ij-card ij-near ${themeClass}`} style={backgroundStyle} data-index={index} data-post={post.id} onClick={handleTap} aria-label={`${post.reference}: ${post.text}`}>
       <IjamboBackgroundArt backgroundId={backgroundId}/>
-      {post.layers?.length ? <div className="ij-published-stage"><div className="ij-published-layers">{post.layers.map((layer) => <div key={layer.id} className="ij-published-layer" style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align }}>{layer.text}</div>)}{post.reference && <div className="ij-published-ref">{post.reference}</div>}</div></div> : <div className="ij-body">
+      {post.layers?.length ? <div className="ij-published-stage"><div className="ij-published-layers">{post.layers.map((layer) => {
+        const isShape = layer.type === "circle" || layer.type === "rectangle" || layer.type === "square";
+        const shapeStyle: React.CSSProperties = isShape ? { width: `${layer.shapeWidth || (layer.type === "rectangle" ? 46 : 22)}%`, height: layer.type === "circle" || layer.type === "square" ? "auto" : `${layer.shapeHeight || 15}%`, aspectRatio: layer.type === "circle" || layer.type === "square" ? "1 / 1" : undefined, backgroundColor: layer.style.color, opacity: layer.shapeOpacity ?? .24, borderRadius: layer.type === "circle" ? "50%" : layer.type === "square" ? "8%" : "9px" } : {};
+        return <div key={layer.id} className={`ij-published-layer ${isShape ? `is-shape is-${layer.type}` : ""}`} style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align, ...shapeStyle }}>{isShape ? null : layer.text}</div>;
+      })}{post.reference && !post.layers.some((layer) => layer.source === "reference") && <div className="ij-published-ref">{post.reference}</div>}</div></div> : <div className="ij-body">
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
         <div className="ij-ref"><span>{post.reference}</span></div>
       </div>}
@@ -92,8 +96,8 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
         <button type="button" className="ij-action ij-action-share" onClick={() => onShare(post)} aria-label="Share"><i><Share2 size={23}/></i><b>Share</b></button>
       </div>
       <div className="ij-caption">
-        <p>{post.caption}</p>
-        <div className="ij-tags">{post.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div>
+        {!post.layers?.some((layer) => layer.source === "caption") && <p>{post.caption}</p>}
+        {!post.layers?.some((layer) => layer.source === "tags") && <div className="ij-tags">{post.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div>}
       </div>
       {first && <div className="ij-swipe" aria-hidden="true"><span/>SWIPE UP</div>}
       {burst && <span key={burst.n} className="ij-burst" style={{ left: burst.x, top: burst.y }} aria-hidden="true"><Heart size={58} fill="currentColor"/></span>}
@@ -496,7 +500,7 @@ function IjamboPageInner() {
         {canCreate && <button type="button" className="ij-create" onClick={() => setStudioOpen(true)} aria-label="Create an Ijambo post"><span>+</span></button>}
       </div>
       {feedError && <span className="ij-feed-notice" role="status">{feedError}</span>}
-      {(studioOpen || editingPost) && <Suspense fallback={<div className="ij-studio-loading">Opening the Ijambo creator…</div>}><IjamboStudio initialPost={editingPost} onClose={() => { setStudioOpen(false); setEditingPost(null); }} onPublished={(post) => { const background = resolveIjamboBackground(post.backgroundId); const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom"; const normalized = { ...post, theme } as IjamboPost; setPosts((current) => current.some((item) => item.id === normalized.id) ? current.map((item) => item.id === normalized.id ? normalized : item) : [normalized, ...current]); if (!editingPost) setActive(0); setStudioOpen(false); setEditingPost(null); if (!editingPost) requestAnimationFrame(() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })); toast(editingPost ? "Your changes were saved." : "Your Ijambo post is now published."); }}/></Suspense>} 
+      {(studioOpen || editingPost) && <Suspense fallback={<div className="ij-studio-loading">Opening the Ijambo creator…</div>}><IjamboStudio initialPost={editingPost} onClose={() => { setStudioOpen(false); setEditingPost(null); }} onPublished={(post) => { const background = resolveIjamboBackground(post.backgroundId); const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom"; const normalized = { ...post, theme } as IjamboPost; setPosts((current) => current.some((item) => item.id === normalized.id) ? current.map((item) => item.id === normalized.id ? normalized : item) : [normalized, ...current]); if (!editingPost) setActive(0); setStudioOpen(false); setEditingPost(null); if (!editingPost) requestAnimationFrame(() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })); toast(editingPost ? "Your changes were saved." : "Your Ijambo post is now published."); }}/></Suspense>}
     </section>
   );
 }

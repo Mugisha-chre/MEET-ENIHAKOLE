@@ -2,12 +2,16 @@ import mongoose, { type InferSchemaType } from "mongoose";
 
 const layerSchema = new mongoose.Schema({
   id: { type: String, required: true, maxlength: 80 },
-  type: { type: String, enum: ["text"], default: "text" },
-  text: { type: String, required: true, maxlength: 500 },
+  type: { type: String, enum: ["text", "circle", "rectangle", "square"], default: "text" },
+  source: { type: String, enum: ["reference", "caption", "tags"] },
+  text: { type: String, required: function (this: any) { return this.type === "text"; }, default: "", maxlength: 500 },
   x: { type: Number, min: 0, max: 100, required: true },
   y: { type: Number, min: 0, max: 100, required: true },
   scale: { type: Number, min: 0.25, max: 4, default: 1 },
   rotation: { type: Number, min: -180, max: 180, default: 0 },
+  shapeWidth: { type: Number, min: 4, max: 90 },
+  shapeHeight: { type: Number, min: 2, max: 90 },
+  shapeOpacity: { type: Number, min: 0, max: 1 },
   style: {
     fontFamily: { type: String, enum: ["Lora", "Manrope", "Arial", "Georgia"], default: "Lora" },
     fontSize: { type: Number, min: 2, max: 18, default: 7 },

@@ -7,7 +7,7 @@ import { isAllowlistedSystemAdminEmail, optionalAuth, requireAuth, requireRegist
 import { IjamboAudio } from "../models/IjamboAudio.js";
 import { IjamboAudioFavorite } from "../models/IjamboAudioFavorite.js";
 import { User } from "../models/User.js";
-import { createAudioWaveformPeaks } from "../lib/audioWaveform.js";
+import { createAudioWaveformPeaks, probeAudioDurationSeconds } from "../lib/audioWaveform.js";
 
 const router = Router();
 router.use(optionalAuth);
@@ -184,13 +184,26 @@ router.post("/", uploadLimiter, requireAuth, requireRegisteredAuth, requireSyste
     const uploadResponse = await signedCloudinaryUpload(dataUrl, "video", "meet-enihakole/ijambo-audio");
     const uploaded = await uploadResponse.json().catch(() => ({})) as { secure_url?: string; public_id?: string; duration?: number; error?: { message?: string } };
     audioPublicId = typeof uploaded.public_id === "string" ? uploaded.public_id : "";
-    if (!uploadResponse.ok || !uploaded.secure_url || !audioPublicId || !Number.isFinite(uploaded.duration) || Number(uploaded.duration) < 5 || Number(uploaded.duration) > 3600) {
+    if (!uploadResponse.ok || !uploaded.secure_url || !audioPublicId) {
       if (audioPublicId) await removeCloudinaryAsset(audioPublicId, "video");
-      return res.status(502).json({ error: uploaded.error?.message || "Cloudinary could not store the audio or its duration is outside the supported 5-second to 60-minute range." });
+      return res.status(502).json({ error: uploaded.error?.message || "Cloudinary could not store the audio." });
     }
-    const duration = Math.round(Number(uploaded.duration) * 100) / 100;
+    let verifiedDuration = Number(uploaded.duration);
+    if (!Number.isFinite(verifiedDuration) || verifiedDuration < 5 || verifiedDuration > MAX_AUDIO_SECONDS) {
+      try { verifiedDuration = await probeAudioDurationSeconds(bytes); }
+      catch (probeError) {
+        await removeCloudinaryAsset(audioPublicId, "video");
+        console.warn("[ijambo-audio/upload] duration probe failed", probeError instanceof Error ? probeError.message : "unknown");
+        return res.status(502).json({ error: "The uploaded audio duration could not be verified. Please try the upload again." });
+      }
+    }
+    if (!Number.isFinite(verifiedDuration) || verifiedDuration < 5 || verifiedDuration > MAX_AUDIO_SECONDS) {
+      await removeCloudinaryAsset(audioPublicId, "video");
+      return res.status(400).json({ error: "The audio must be between 5 seconds and 60 minutes long." });
+    }
+    const duration = Math.round(verifiedDuration * 100) / 100;
     // Waveform peaks are generated on the server from decoded mono PCM. No browser AudioContext is used.
-    const waveform = await createAudioWaveformPeaks(bytes, duration);
+    const waveform = await createAudioWaveformPeaks(uploaded.secure_url, duration);
     const playableUrl = playbackUrlFor(uploaded.secure_url, extension);
 
     let coverUrl = parsed.data.coverUrl || "";
@@ -254,16 +267,25 @@ router.post("/finalize", uploadLimiter, requireAuth, requireRegisteredAuth, requ
   let coverPublicId = "";
   try {
     cloudinary.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret, secure: true });
-    const asset = await cloudinary.api.resource(publicId, { resource_type: "video", type: "upload" }) as { secure_url?: string; duration?: number };
-    const duration = Math.round(Number(asset.duration) * 100) / 100;
-    let secureUrl = typeof asset.secure_url === "string" ? asset.secure_url : "";
+    const asset = await cloudinary.api.resource(publicId, { resource_type: "video", type: "upload" }) as { secure_url?: string; duration?: number | string };
+    let verifiedDuration = Number(asset.duration);
+    const secureUrl = typeof asset.secure_url === "string" ? asset.secure_url : "";
     let hostname = "";
     try { hostname = new URL(secureUrl).hostname; } catch { /* handled below */ }
     if (!secureUrl || hostname !== "res.cloudinary.com") { await removeCloudinaryAsset(publicId, "video"); return res.status(502).json({ error: "The uploaded audio could not be verified." }); }
-    if (!Number.isFinite(duration) || duration < 5 || duration > MAX_AUDIO_SECONDS) {
+    if (!Number.isFinite(verifiedDuration) || verifiedDuration < 5 || verifiedDuration > MAX_AUDIO_SECONDS) {
+      try { verifiedDuration = await probeAudioDurationSeconds(secureUrl); }
+      catch (probeError) {
+        await removeCloudinaryAsset(publicId, "video");
+        console.warn("[ijambo-audio/finalize] duration probe failed", probeError instanceof Error ? probeError.message : "unknown");
+        return res.status(502).json({ error: "The uploaded audio duration could not be verified. Please try the upload again." });
+      }
+    }
+    if (!Number.isFinite(verifiedDuration) || verifiedDuration < 5 || verifiedDuration > MAX_AUDIO_SECONDS) {
       await removeCloudinaryAsset(publicId, "video");
       return res.status(400).json({ error: "The audio must be between 5 seconds and 60 minutes long." });
     }
+    const duration = Math.round(verifiedDuration * 100) / 100;
     // Waveform peaks come from the server (ffmpeg reads the stored file by URL), so the browser never decodes a whole track.
     const waveform = await createAudioWaveformPeaks(secureUrl, duration);
 

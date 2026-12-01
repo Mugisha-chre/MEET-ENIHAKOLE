@@ -465,9 +465,9 @@ router.get("/:slug", async (req, res) => {
 
 router.post("/:slug/guest-session", async (req, res) => {
   const parsed = guestSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter your first and last name to continue as a guest." });
+  if (!parsed.success) return res.status(400).json({ error: "Enter your full name to continue as a guest." });
   const displayName = parsed.data.displayName.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
-  if (displayName.split(" ").filter(Boolean).length < 2) return res.status(400).json({ error: "Please enter both your first and last name." });
+  if (displayName.split(" ").filter(Boolean).length < 2) return res.status(400).json({ error: "Please enter your full name." });
   try {
     const meeting = await Meeting.findOne({ slug: req.params.slug }).select("slug status bannedGuestIds").lean();
     if (!meeting) return res.status(404).json({ error: "We could not find this meeting." });

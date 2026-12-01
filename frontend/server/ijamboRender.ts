@@ -2,7 +2,9 @@ import { Resvg } from "@resvg/resvg-js";
 import { resolveIjamboBackground } from "../shared/ijamboBackgrounds.js";
 
 type TextLayer = {
-  id?: string; text?: string; x?: number; y?: number; scale?: number; rotation?: number;
+  id?: string; type?: "text" | "circle" | "rectangle" | "square"; source?: "reference" | "caption" | "tags";
+  text?: string; x?: number; y?: number; scale?: number; rotation?: number;
+  shapeWidth?: number; shapeHeight?: number; shapeOpacity?: number;
   style?: { fontFamily?: string; fontSize?: number; color?: string; align?: string; weight?: string };
 };
 type SharePost = {
@@ -138,16 +140,24 @@ export function buildIjamboSvg(post: SharePost): string {
   const fallback = background.textTone === "light" ? "#3c1830" : "#f5ecdf";
   const accent = validColor(background.definition.accent || fallback, fallback);
   const textColor = background.textTone === "light" ? "#fffaf2" : "#382d2a";
-  const customLayers = Array.isArray(post.layers) ? post.layers.slice(0, 12) : [];
+  const customLayers = Array.isArray(post.layers) ? post.layers.slice(0, 24) : [];
   const layers = customLayers.length ? customLayers.map((layer) => {
     const x = Math.max(0, Math.min(100, Number(layer.x ?? 50))) * WIDTH / 100;
     const y = Math.max(0, Math.min(100, Number(layer.y ?? 50))) * HEIGHT / 100;
-    const size = Math.max(22, Math.min(160, Number(layer.style?.fontSize ?? 7) * WIDTH / 100 * Number(layer.scale ?? 1)));
     const fill = validColor(layer.style?.color || textColor, textColor);
+    const rotation = Math.max(-180, Math.min(180, Number(layer.rotation || 0)));
+    if (layer.type === "circle" || layer.type === "rectangle" || layer.type === "square") {
+      const width = Math.max(4, Math.min(90, Number(layer.shapeWidth ?? (layer.type === "rectangle" ? 46 : 22)))) * WIDTH / 100;
+      const height = layer.type === "square" || layer.type === "circle" ? width : Math.max(2, Math.min(90, Number(layer.shapeHeight ?? 15))) * HEIGHT / 100;
+      const opacity = Math.max(0, Math.min(1, Number(layer.shapeOpacity ?? .24)));
+      const transform = rotation ? ` transform="rotate(${rotation} ${x} ${y})"` : "";
+      if (layer.type === "circle") return `<ellipse cx="${x}" cy="${y}" rx="${width / 2}" ry="${height / 2}" fill="${fill}" fill-opacity="${opacity}" stroke="${fill}" stroke-opacity=".88" stroke-width="3"${transform}/>`;
+      return `<rect x="${x - width / 2}" y="${y - height / 2}" width="${width}" height="${height}" rx="${layer.type === "square" ? 18 : 22}" fill="${fill}" fill-opacity="${opacity}" stroke="${fill}" stroke-opacity=".88" stroke-width="3"${transform}/>`;
+    }
+    const size = Math.max(22, Math.min(160, Number(layer.style?.fontSize ?? 7) * WIDTH / 100 * Number(layer.scale ?? 1)));
     const anchor = layer.style?.align === "left" ? "start" : layer.style?.align === "right" ? "end" : "middle";
     const lines = wrapWords(layer.text || "", 30);
     const tspans = lines.map((line, index) => `<tspan x="${x}" dy="${index ? size * 1.16 : 0}">${xml(line)}</tspan>`).join("");
-    const rotation = Math.max(-180, Math.min(180, Number(layer.rotation || 0)));
     return `<text x="${x}" y="${y}" fill="${fill}" font-family="${fontFamily(layer.style?.fontFamily)}" font-size="${size}" font-weight="${xml(layer.style?.weight || "700")}" text-anchor="${anchor}" transform="rotate(${rotation} ${x} ${y})">${tspans}</text>`;
   }).join("") : (() => {
     const lines = wrapWords(post.text || "", 30);
@@ -156,8 +166,10 @@ export function buildIjamboSvg(post: SharePost): string {
     const text = lines.map((line, index) => `<tspan x="540" dy="${index ? size * 1.14 : 0}">${xml(line)}</tspan>`).join("");
     return `<text x="540" y="${top}" text-anchor="middle" fill="${textColor}" font-family="Georgia,serif" font-size="${size}" font-weight="700" paint-order="stroke" stroke="#000" stroke-opacity=".12" stroke-width="2">${text}</text>`;
   })();
-  const reference = post.reference ? `<text x="540" y="1026" text-anchor="middle" fill="${accent}" font-family="Arial,sans-serif" font-size="26" font-weight="700" letter-spacing="3">${xml(post.reference)}</text>` : "";
-  const captionLines = wrapWords(post.caption || "MEET ENIHAKOLE", 64).slice(0, 2);
+  const hasReferenceLayer = customLayers.some((layer) => layer.source === "reference");
+  const hasCaptionLayer = customLayers.some((layer) => layer.source === "caption");
+  const reference = post.reference && !hasReferenceLayer ? `<text x="540" y="1026" text-anchor="middle" fill="${accent}" font-family="Arial,sans-serif" font-size="26" font-weight="700" letter-spacing="3">${xml(post.reference)}</text>` : "";
+  const captionLines = wrapWords(hasCaptionLayer ? "" : (post.caption || "MEET ENIHAKOLE"), 64).slice(0, 2);
   const caption = captionLines.map((line, index) => `<tspan x="540" dy="${index ? 28 : 0}">${xml(line)}</tspan>`).join("");
   const safeGradientPaints = [...gradient.paints].reverse().join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}"><defs>${gradient.defs.join("")}<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient></defs><rect width="${WIDTH}" height="${HEIGHT}" fill="${fallback}"/>${safeGradientPaints}<rect width="${WIDTH}" height="${HEIGHT}" fill="url(#shade)"/>${cardArt(background.definition.art, accent)}<rect x="34" y="34" width="1012" height="1282" rx="26" fill="none" stroke="${accent}" stroke-opacity=".24" stroke-width="1.5"/>${layers}${reference}<text x="540" y="1195" text-anchor="middle" fill="${textColor}" fill-opacity=".86" font-family="Arial,sans-serif" font-size="19">${caption}</text><text x="540" y="1290" text-anchor="middle" fill="${textColor}" fill-opacity=".68" font-family="Arial,sans-serif" font-size="15" letter-spacing="4">MEET ENIHAKOLE</text></svg>`;
