@@ -5240,3 +5240,73 @@ html.ijambo-studio-open .mobile-pill-nav, html.ijambo-studio-open .pwa-install {
 :root[data-theme="light"] .ij-skel i, :root[data-theme="light"] .ij-skel b, :root[data-theme="light"] .ij-skel span:not(.ij-skel-sweep) { background: rgba(110,40,60,.1); }
 :root[data-theme="light"] .ij-skel-caption b { background: rgba(167,121,53,.28); }
 :root[data-theme="light"] .ij-skel-sweep { background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.9) 50%, transparent 70%); }
+
+/* ===== Round 25: details-page bottom nav, Ijambo profile circle, gap-free scrolling ===== */
+@media (max-width: 720px) {
+  /* The prayer / meeting details page now carries the bottom navigation, so its content keeps clear of it. */
+  .meeting-landing { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+}
+/* Profile circle on the Ijambo feed (phones, top right) for people who cannot create Ijambo posts. */
+.ij-profile-float { display: none; }
+@media (max-width: 720px) {
+  .ij-profile-float { position: absolute; z-index: 12; right: 14px; top: calc(14px + env(safe-area-inset-top, 0px)); display: grid; place-items: center; width: 40px; height: 40px; }
+  html.ijambo-studio-open .ij-profile-float { display: none; }
+  .ij-profile-float .profile-trigger-circle, .ij-profile-login { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; gap: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.28); color: #fff; background: rgba(20,10,14,.55); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .ij-profile-float .profile-trigger-circle .profile-name, .ij-profile-float .profile-trigger-circle .profile-chevron { display: none; }
+  .ij-profile-float .profile-trigger-circle .profile-avatar { width: 34px; height: 34px; border-radius: 50%; }
+  .ij-profile-float .profile-trigger-circle:hover, .ij-profile-float .profile-trigger-circle.profile-trigger-open { background: rgba(20,10,14,.55); border-color: rgba(255,255,255,.4); }
+  .ij-profile-float .profile-menu { padding: 0; border: 0; }
+  .ij-profile-float .profile-trigger-circle:active, .ij-profile-login:active { transform: scale(.92); }
+}
+.ij-profile-float .profile-trigger-circle:focus-visible, .ij-profile-login:focus-visible { outline: 2px solid #ddbd83; outline-offset: 2px; }
+
+/* ===== Round 26: responsive Ijambo cards, single-line sidebar labels ===== */
+.side-link span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Caption and tags stay in their own band, so they can never run over the verse reference on any screen size. */
+.ij-caption p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.ij-tags { flex-wrap: nowrap; overflow: hidden; max-height: 20px; }
+.ij-tags span { white-space: nowrap; }
+/* Edit / delete sit in a row beside the + button (not a column), so they never cover the like button on short screens. */
+.ij-owner-tools { top: calc(14px + env(safe-area-inset-top, 0px)); right: 62px; flex-direction: row; gap: 8px; }
+.ij-published-ref { overflow-wrap: anywhere; }
+/* Short or narrow screens: smaller action buttons and tighter spacing keep everything clear of each other. */
+@media (max-height: 700px) {
+  .ij-rail { gap: 8px; }
+  .ij-action i { width: 42px; height: 42px; }
+  .ij-action { gap: 3px; font-size: 10px; }
+}
+@media (max-height: 560px) {
+  .ij-action b { display: none; }
+  .ij-rail { gap: 6px; }
+}
+@media (max-width: 340px) {
+  .ij-caption, .ij-music-row { right: 72px; }
+  .ij-body { left: 22px; right: 72px; }
+  .ij-owner-tools button, .ij-menu, .ij-create { width: 36px; height: 36px; }
+  .ij-owner-tools { right: 56px; gap: 6px; }
+}
+/* The reference never drops into the caption band, however short the screen is. */
+.ij-published-ref { bottom: max(24%, calc(var(--ij-row-b, 24px) + 135px - var(--ij-nav-h, 0px))); }
+
+/* ===== Round 27: Recordings page follows the theme (dark cards stay dark, light mode gets light cards, loaders and controls) ===== */
+:root[data-theme="light"] .management-recording-card.audio-recording-card { border: 1px solid #eadde1; background: #fffdfa; color: #35212a; box-shadow: 0 8px 24px rgba(91,42,57,.07); }
+:root[data-theme="light"] .audio-card-stage { background: radial-gradient(circle at 50% 34%, rgba(143,33,65,.07), #fffaf6 70%); }
+:root[data-theme="light"] .audio-card-ring-1 { background: radial-gradient(circle, rgba(143,33,65,.05) 0%, rgba(143,33,65,.03) 60%, rgba(143,33,65,0) 100%); }
+:root[data-theme="light"] .audio-card-ring-2 { background: radial-gradient(circle, rgba(143,33,65,.06) 0%, rgba(143,33,65,.035) 70%, rgba(143,33,65,0) 100%); }
+:root[data-theme="light"] .audio-card-icon { color: #8f2141; }
+:root[data-theme="light"] .audio-card-kind { color: #a77935; }
+:root[data-theme="light"] .management-recording-card.audio-recording-card .audio-card-body b { color: #35212a; }
+:root[data-theme="light"] .audio-card-host { color: #6a2e41; }
+:root[data-theme="light"] .management-recording-card.audio-recording-card .audio-card-body small { color: #8b747d; }
+:root[data-theme="light"] .audio-card-listen { color: #fff; background: linear-gradient(145deg, #a92b4e, #7a1a37); box-shadow: 0 6px 16px rgba(143,33,65,.25); }
+:root[data-theme="light"] .audio-card-round { color: #8f2141; border-color: rgba(143,33,65,.25); background: rgba(143,33,65,.06); }
+:root[data-theme="light"] .audio-card-volume-pop { border-color: #eadde1; background: #fff; box-shadow: 0 10px 26px rgba(91,42,57,.16); }
+:root[data-theme="light"] .audio-card-timeline > span { color: #8b747d; }
+:root[data-theme="light"] .audio-card-controls input[type=range] { background: linear-gradient(to right, #8f2141 var(--audio-progress, 0%), rgba(143,33,65,.2) var(--audio-progress, 0%)); }
+:root[data-theme="light"] .audio-card-controls input[type=range]::-webkit-slider-thumb { background: #8f2141; box-shadow: 0 1px 6px rgba(143,33,65,.4); }
+:root[data-theme="light"] .audio-card-controls input[type=range]::-moz-range-thumb { background: #8f2141; }
+:root[data-theme="light"] .audio-card-error { color: #b3263f; }
+:root[data-theme="light"] .audio-card-eq i { background: #8f2141; }
+:root[data-theme="light"] .audio-card-playing .audio-card-stage { background: radial-gradient(circle at 50% 36%, rgba(143,33,65,.16), #fffaf6 70%); }
+/* Loading cards (lazy mount / first load) use the same light surface and a soft burgundy shimmer. */
+:root[data-theme="light"] .audio-skel { background: linear-gradient(90deg, rgba(110,40,60,.06), rgba(110,40,60,.14), rgba(110,40,60,.06)); background-size: 220% 100%; }

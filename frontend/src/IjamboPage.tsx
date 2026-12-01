@@ -15,6 +15,15 @@ const MUTED_KEY = "ijambo-audio-muted";
 // Phone status-bar colour for each card style (the colour at the very top of that card), so the bar blends into the card and changes as you swipe.
 const BAR_COLORS: Record<string, string> = { burgundy: "#912647", cream: "#fbf7f3", sunrise: "#1c1933", midnight: "#1d1a4b", royal: "#17236b", end: "#280e1a" };
 
+// Every visit gets a fresh random order. A shared link (/ijambo/<id>) only counts the first time the app is opened, never when coming back from another page.
+let ijamboVisitedThisSession = false;
+let ijamboKnownTotalPages = 1;
+function shuffled<T>(items: T[]): T[] {
+  const list = items.slice();
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j]!, list[i]!]; }
+  return list;
+}
+
 function readList(key: string): string[] {
   try { const raw = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(raw) ? raw.filter((v) => typeof v === "string") : []; } catch { return []; }
 }
@@ -99,10 +108,14 @@ function IjamboPageInner() {
     const safeDecode = (value: string) => { try { return decodeURIComponent(value); } catch { return value; } };
     const pathId = safeDecode(window.location.pathname.split("/").filter(Boolean)[1] || "");
     const hashId = safeDecode(window.location.hash.replace(/^#/, ""));
-    const remembered = (() => { try { return localStorage.getItem("ijambo-last-viewed") || ""; } catch { return ""; } })();
-    return pathId || hashId || remembered;
+    return ijamboVisitedThisSession ? "" : pathId || hashId;
   });
+  useEffect(() => { ijamboVisitedThisSession = true; }, []);
   const [active, setActive] = useState(0);
+  // Where the feed is scrolled to right now (updated while swiping, not only after a card settles), so the cards ahead are always ready.
+  const [liveIndex, setLiveIndex] = useState(0);
+  const lastScrollAtRef = useRef(0);
+  const initialScrollDoneRef = useRef(false);
   const [feedHeight, setFeedHeight] = useState(() => typeof window !== "undefined" ? window.innerHeight : 720);
   const audioGestureUnlocked = useRef(false);
   const [studioOpen, setStudioOpen] = useState(false);
@@ -115,10 +128,15 @@ function IjamboPageInner() {
   const [fontsReady, setFontsReady] = useState(false);
   const [audioGate, setAudioGate] = useState(false);
   const ready = fontsReady && feedLoaded && audioGate;
-  const [feedPage, setFeedPage] = useState(2);
+  const pageQueueRef = useRef<number[]>([]);
   const [feedHasMore, setFeedHasMore] = useState(false);
   const loadingMoreRef = useRef(false);
   const feedRef = useRef<HTMLDivElement | null>(null);
+  // Gap-free window: every card inside it is already in the DOM (cheap gradient shell, full content when close), so a quick swipe never shows an empty space.
+  // Until the person scrolls, the opening card (active) and the top (live) are both kept; afterwards the window simply follows the scroll position.
+  const followScroll = lastScrollAtRef.current > 0;
+  const renderStart = Math.max(0, (followScroll ? liveIndex : Math.min(active, liveIndex)) - 3);
+  const renderEnd = Math.min(posts.length, (followScroll ? liveIndex : Math.max(active, liveIndex)) + 5);
   const activePost = posts[active];
   const activePostTrack = activePost?.audio || null;
   const [soundWanted, setSoundWanted] = useState(() => { try { return localStorage.getItem(MUTED_KEY) !== "on"; } catch { return true; } });
@@ -149,28 +167,31 @@ function IjamboPageInner() {
     let alive = true;
     const loadInitialFeed = async () => {
       try {
-        const result = await api.ijamboFeed(1, 20);
+        // Opening without a link starts on a random page of the library, so the first cards differ every visit.
+        const firstPage = !initialTargetId && ijamboKnownTotalPages > 1 ? 1 + Math.floor(Math.random() * ijamboKnownTotalPages) : 1;
+        const result = await api.ijamboFeed(firstPage, 20);
         if (!alive) return;
-        let normalized = (result.posts || []).map(normalizeIjamboPost);
-        const targetIndex = initialTargetId ? normalized.findIndex((post) => post.id === initialTargetId) : -1;
-        if (targetIndex >= 0) {
-          setActive(targetIndex);
-        } else if (initialTargetId) {
-          try {
-            const detail = await api.ijamboPost(initialTargetId);
-            if (!alive) return;
-            if (detail.post) { normalized = [normalizeIjamboPost(detail.post), ...normalized]; setActive(0); }
-          } catch { /* A removed or invalid deep link falls back to the available feed. */ }
+        const totalPages = Math.max(1, result.pagination?.totalPages || 1);
+        ijamboKnownTotalPages = totalPages;
+        let normalized = shuffled((result.posts || []).map(normalizeIjamboPost));
+        if (initialTargetId) {
+          const targetIndex = normalized.findIndex((post) => post.id === initialTargetId);
+          if (targetIndex > 0) normalized.unshift(...normalized.splice(targetIndex, 1));
+          else if (targetIndex < 0) {
+            try {
+              const detail = await api.ijamboPost(initialTargetId);
+              if (!alive) return;
+              if (detail.post) normalized = [normalizeIjamboPost(detail.post), ...normalized];
+            } catch { /* A removed or invalid deep link falls back to the available feed. */ }
+          }
         }
         if (!alive) return;
-        const firstIndex = targetIndex >= 0 ? targetIndex : initialTargetId ? 0 : normalized.length ? Math.floor(Date.now() / 86_400_000) % normalized.length : 0;
-        const firstPost = normalized[firstIndex];
+        const firstPost = normalized[0];
         if (firstPost?.audio?.audioUrl) ijamboAudioEngine.warm(firstPost.audio.audioUrl, firstPost.audioStart || 0);
         setPosts(normalized);
-        if (normalized.length && !initialTargetId) setActive(Math.floor(Date.now() / 86_400_000) % normalized.length);
-        else if (!normalized.length) setActive(0);
-        setFeedPage((result.pagination?.page || 1) + 1);
-        setFeedHasMore((result.pagination?.page || 1) < (result.pagination?.totalPages || 1));
+        setActive(0);
+        pageQueueRef.current = shuffled(Array.from({ length: totalPages }, (_, i) => i + 1).filter((page) => page !== (result.pagination?.page || firstPage)));
+        setFeedHasMore(pageQueueRef.current.length > 0);
         setFeedError("");
       } catch (cause) {
         if (alive) {
@@ -294,18 +315,34 @@ function IjamboPageInner() {
     return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
   }, []);
 
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (!feed) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      lastScrollAtRef.current = Date.now();
+      const next = Math.max(0, Math.round(feed.scrollTop / Math.max(1, feedHeight)));
+      setLiveIndex((current) => (current === next ? current : next));
+    };
+    const onScroll = () => { lastScrollAtRef.current = Date.now(); if (!frame) frame = window.requestAnimationFrame(update); };
+    feed.addEventListener("scroll", onScroll, { passive: true });
+    return () => { feed.removeEventListener("scroll", onScroll); if (frame) window.cancelAnimationFrame(frame); };
+  }, [feedHeight]);
+
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current || !feedHasMore) return;
     loadingMoreRef.current = true;
     try {
-      const result = await api.ijamboFeed(feedPage, 20);
-      const batch = (result.posts || []).map(normalizeIjamboPost);
+      const nextPage = pageQueueRef.current.shift();
+      if (!nextPage) { setFeedHasMore(false); return; }
+      const result = await api.ijamboFeed(nextPage, 20);
+      const batch = shuffled((result.posts || []).map(normalizeIjamboPost));
       setPosts((current) => [...current, ...batch.filter((post) => !current.some((item) => item.id === post.id))]);
-      setFeedPage((result.pagination?.page || feedPage) + 1);
-      setFeedHasMore((result.pagination?.page || feedPage) < (result.pagination?.totalPages || 1));
+      setFeedHasMore(pageQueueRef.current.length > 0);
     } catch (cause) { toast(cause instanceof Error ? cause.message : "More Ijambo posts could not load."); setFeedHasMore(false); }
     finally { loadingMoreRef.current = false; }
-  }, [feedHasMore, feedPage]);
+  }, [feedHasMore]);
 
   useEffect(() => {
     const feed = feedRef.current; if (!feed) return;
@@ -319,23 +356,28 @@ function IjamboPageInner() {
     }, { root: feed, threshold: [0.2, 0.6] });
     feed.querySelectorAll("[data-index]").forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [posts.length, loadMore, feedHasMore, active]);
+  }, [posts.length, loadMore, feedHasMore, renderStart, renderEnd]);
 
 
   useEffect(() => {
     const nextAudio = posts[active + 1]?.audio?.audioUrl;
     if (!nextAudio || typeof fetch !== "function") return;
     void ijamboAudioEngine.prefetch(nextAudio);
+    // Warm the cover art of the next cards too, so the music chip never pops in late.
+    posts.slice(active + 1, active + 4).forEach((post) => { const cover = post.audio?.coverUrl; if (cover) { const image = new Image(); image.decoding = "async"; image.src = cover; } });
   }, [active, posts]);
 
   useEffect(() => {
     if (!feedLoaded || !initialTargetId) return;
+    if (initialScrollDoneRef.current) return;
     const target = feedRef.current?.querySelector(`[data-post="${CSS.escape(initialTargetId)}"]`) as HTMLElement | null;
-    if (target) { feedRef.current?.scrollTo({ top: target.offsetTop, behavior: "auto" }); setActive(Number(target.dataset.index) || 0); }
+    if (target) { initialScrollDoneRef.current = true; feedRef.current?.scrollTo({ top: target.offsetTop, behavior: "auto" }); setActive(Number(target.dataset.index) || 0); }
   }, [posts, feedLoaded, initialTargetId]);
 
   useEffect(() => {
     if (!feedLoaded || initialTargetId || !posts.length) return;
+    // Re-aligning mid-swipe would cancel the browser's own snap animation and make the scroll stutter.
+    if (Date.now() - lastScrollAtRef.current < 600) return;
     const target = feedRef.current?.querySelector(`[data-index="${active}"]`) as HTMLElement | null;
     if (target && Math.abs((feedRef.current?.scrollTop || 0) - target.offsetTop) > 2) {
       feedRef.current?.scrollTo({ top: target.offsetTop, behavior: "auto" });
@@ -426,8 +468,6 @@ function IjamboPageInner() {
 
   const likedSet = useMemo(() => new Set(posts.filter((post) => post.likedByMe).map((post) => post.id)), [posts]);
   const savedSet = useMemo(() => new Set(saved), [saved]);
-  const renderStart = Math.max(0, active - 1);
-  const renderEnd = Math.min(posts.length, active + 2);
   const topSpacerHeight = renderStart * feedHeight;
   const bottomSpacerHeight = Math.max(0, posts.length - renderEnd) * feedHeight;
   const style = { "--ij-count": posts.length } as CSSProperties;
@@ -440,7 +480,7 @@ function IjamboPageInner() {
           {topSpacerHeight > 0 && <div className="ij-feed-spacer" aria-hidden="true" style={{ height: topSpacerHeight }}/>}
           {posts.slice(renderStart, renderEnd).map((post, localIndex) => {
             const index = renderStart + localIndex;
-            return <PostCard key={post.id} post={post} index={index} near={true} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} manageable={Boolean(isAdmin || (currentUserId && post.creatorId === currentUserId))} soundWanted={soundWanted} soundBlocked={soundStatus.blocked} onToggleSound={toggleSound} onLike={toggleLike} onSave={toggleSave} onShare={share} onEdit={editPost} onDelete={deletePost}/>;
+            return <PostCard key={post.id} post={post} index={index} near={Math.abs(index - liveIndex) <= 2 || Math.abs(index - active) <= 1} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} manageable={Boolean(isAdmin || (currentUserId && post.creatorId === currentUserId))} soundWanted={soundWanted} soundBlocked={soundStatus.blocked} onToggleSound={toggleSound} onLike={toggleLike} onSave={toggleSave} onShare={share} onEdit={editPost} onDelete={deletePost}/>;
           })}
           {bottomSpacerHeight > 0 && <div className="ij-feed-spacer" aria-hidden="true" style={{ height: bottomSpacerHeight }}/>}
           {posts.length > 0 && <article className="ij-card ij-theme-end" data-index={posts.length} data-load-more="true">

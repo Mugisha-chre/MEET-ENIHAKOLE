@@ -21,6 +21,7 @@ import { GoogleContinueButton, ProfilePhoto, avatarColor, googleSignOut, hiResPh
 import { RoomTipCard, useRoomTips, useWeakNetworkTip, type RoomTip } from "./RoomTips";
 import { BibleVersePreparation, BibleVerseLiveTools } from "./BibleVerseTools";
 import { IjamboSkeleton } from "./IjamboSkeleton";
+import { observeNear } from "./nearViewport";
 const loadIjamboPage = () => import("./IjamboPage");
 const IjamboPage = lazy(() => loadIjamboPage().then((module) => ({ default: module.IjamboPage })));
 // Fetch the Ijambo code in the background once the app is idle, so opening it is instant.
@@ -677,7 +678,7 @@ function BrandLogo() {
 }
 
 /** Top bar profile picture: opens a profile card (popover on desktop, bottom sheet on phones) with Change account and Logout. */
-function ProfileMenu({ user, onSignOut, onChangeAccount }: { user: User; onSignOut: () => void; onChangeAccount: () => void }) {
+function ProfileMenu({ user, onSignOut, onChangeAccount, circle = false }: { user: User; onSignOut: () => void; onChangeAccount: () => void; circle?: boolean }) {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -731,7 +732,7 @@ function ProfileMenu({ user, onSignOut, onChangeAccount }: { user: User; onSignO
     return () => { document.removeEventListener("keydown", onKey); window.removeEventListener("resize", onResize); };
   }, [open]);
   return <>
-    <button ref={triggerRef} type="button" className={`profile-trigger ${open ? "profile-trigger-open" : ""}`} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} aria-label="Open profile menu" title={user.displayName}>
+    <button ref={triggerRef} type="button" className={`profile-trigger ${circle ? "profile-trigger-circle" : ""} ${open ? "profile-trigger-open" : ""}`} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} aria-label="Open profile menu" title={user.displayName}>
       <ProfilePhoto className="profile-avatar" src={user.picture} name={user.displayName} />
       <span className="profile-name">{user.displayName}</span>
       <ChevronDown size={14} className="profile-chevron" aria-hidden="true"/>
@@ -814,7 +815,7 @@ function InstallPwaButton({ inline = false }: { inline?: boolean }) {
   const [installed, setInstalled] = useState(isStandalone);
   const [iosTip, setIosTip] = useState(false);
   const { pathname } = useLocation();
-  const hasBottomNav = pathname === "/" || pathname === "/recordings" || pathname === "/ijambo" || pathname === "/admin";
+  const hasBottomNav = pathname === "/" || pathname === "/recordings" || pathname === "/ijambo" || pathname === "/admin" || pathname.startsWith("/meeting/");
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
   useEffect(() => {
@@ -964,6 +965,22 @@ function HelpSupportModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Floating bottom navigation (phones). Shared by the workspace pages and the prayer/meeting details page. */
+function MobilePillNav({ active, goTab }: { active: string; goTab: (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => void }) {
+  const { user, openSchedule } = useAppContext();
+  return (
+    <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
+      <div className={`mpn-pill ${(user?.canCreateMeetings || user?.isAdmin) ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""} ${active === "ijambo" ? "mpn-ij" : ""}`}>
+        <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
+        <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
+        <Link to="/ijambo" onClick={(event) => goTab(event, "/ijambo", "ijambo")} className={`mpn-item ${active === "ijambo" ? "mpn-item-active" : ""}`} aria-current={active === "ijambo" ? "page" : undefined}><BookOpen size={20}/><span>Ijambo</span></Link>
+        {(user?.canCreateMeetings || user?.isAdmin) && <button type="button" className="mpn-create" aria-label="Create prayer or meeting" onClick={() => openSchedule(false)}><Plus size={26} strokeWidth={2.4}/></button>}
+        <Link to="/recordings" onClick={(event) => goTab(event, "/recordings", "recordings")} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
+      </div>
+    </nav>
+  );
+}
+
 function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: ReactNode; mobileNavOpen: boolean; setMobileNavOpen: (v: boolean) => void }) {
   const [helpOpen, setHelpOpen] = useState(false);
   const { user, openAuth, openSchedule, signOut } = useAppContext();
@@ -1039,7 +1056,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
         <div className="sidebar-label">WORKSPACE</div>
         <nav className="side-navigation" aria-label="Main navigation" onClick={(event) => { const link = (event.target as HTMLElement).closest(".side-link") as HTMLElement | null; if (link) { link.blur(); const target = link.getAttribute("data-nav"); if (target) setPendingActive(target); } }}>
           <Link data-nav="home" to="/" className={`side-link ${active === "home" ? "side-link-active" : ""}`}><Home size={18} /><span>Home</span></Link>
-          <Link data-nav="ijambo" to="/ijambo" className={`side-link ${active === "ijambo" ? "side-link-active" : ""}`}><BookOpen size={18} /><span>Ijambo · Word of God</span></Link>
+          <Link data-nav="ijambo" to="/ijambo" className={`side-link ${active === "ijambo" ? "side-link-active" : ""}`}><BookOpen size={18} /><span>Ijambo</span></Link>
           {RECORDING_UI_ENABLED && <Link data-nav="recordings" to="/recordings" className={`side-link ${active === "recordings" ? "side-link-active" : ""}`}><AudioLines size={18} /><span>Recorded prayers</span></Link>}
           {user?.isAdmin && <Link data-nav="admin" to="/admin" className={`side-link ${active === "admin" ? "side-link-active" : ""}`}><ShieldCheck size={18} /><span>Admin center</span></Link>}
         </nav>
@@ -1066,19 +1083,11 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
             {(user?.canCreateMeetings || user?.isAdmin) && <button className="button button-primary button-small topbar-create" onClick={() => openSchedule(false)}><Plus size={17} /> Create</button>}
           </div>
         </header>
-        <main className="main-content">{children}</main>
+        <main className="main-content">{children}{active === "ijambo" && !(user?.isAdmin || user?.canCreateIjambo) && <div className="ij-profile-float">{user ? <ProfileMenu circle user={user} onSignOut={signOut} onChangeAccount={openAuth}/> : <button type="button" className="ij-profile-login" onClick={openAuth} aria-label="Login" title="Login"><UserRound size={18}/></button>}</div>}</main>
         <footer className="page-footer"><span>© {new Date().getFullYear()} MEET ENIHAKOLE</span><span>Made for connection, prayer, and community</span></footer>
       </div>
       {helpOpen && <HelpSupportModal onClose={() => setHelpOpen(false)} />}
-      <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
-        <div className={`mpn-pill ${(user?.canCreateMeetings || user?.isAdmin) ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""} ${active === "ijambo" ? "mpn-ij" : ""}`}>
-          <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
-          <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
-          <Link to="/ijambo" onClick={(event) => goTab(event, "/ijambo", "ijambo")} className={`mpn-item ${active === "ijambo" ? "mpn-item-active" : ""}`} aria-current={active === "ijambo" ? "page" : undefined}><BookOpen size={20}/><span>Ijambo</span></Link>
-          {(user?.canCreateMeetings || user?.isAdmin) && <button type="button" className="mpn-create" aria-label="Create prayer or meeting" onClick={() => openSchedule(false)}><Plus size={26} strokeWidth={2.4}/></button>}
-          <Link to="/recordings" onClick={(event) => goTab(event, "/recordings", "recordings")} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
-        </div>
-      </nav>
+      <MobilePillNav active={active} goTab={goTab}/>
     </div>
   );
 }
@@ -1104,6 +1113,10 @@ function MeetingCard({ meeting, priority = false }: { meeting: Meeting; priority
   const canEdit = Boolean(user && (meeting.isOwner || user.isAdmin) && meeting.status !== "cancelled");
   const [copied, setCopied] = useState(false);
   const [coverLoaded, setCoverLoaded] = useState(false);
+  // Covers start downloading about two screens before the card is reached, so scrolling never reveals empty placeholders.
+  const [coverNear, setCoverNear] = useState(priority);
+  const coverLinkRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => { if (coverNear || !coverLinkRef.current) return; return observeNear(coverLinkRef.current, () => setCoverNear(true), 2200); }, [coverNear]);
   const shareUrl = `${window.location.origin}/share/${encodeURIComponent(meeting.slug)}`;
   async function copyLink() {
     try {
@@ -1116,8 +1129,8 @@ function MeetingCard({ meeting, priority = false }: { meeting: Meeting; priority
   }
   return (
     <article className={`meeting-card ${meeting.status === "live" ? "meeting-card-live" : ""}`}>
-      <Link to={`/meeting/${meeting.slug}`} className="meeting-cover">
-        {!coverLoaded && <span className="meet-skel meet-skel-cover meet-skel-cover-fill" aria-hidden="true"/>}<img className={`meeting-cover-img ${coverLoaded ? "is-loaded" : ""}`} src={meetingImage(meeting)} alt="" loading={priority ? "eager" : "lazy"} decoding="async" fetchPriority={priority ? "high" : "auto"} draggable={false} onLoad={() => setCoverLoaded(true)} onError={() => setCoverLoaded(true)} ref={(node) => { if (node?.complete && !coverLoaded) setCoverLoaded(true); }}/>
+      <Link ref={coverLinkRef} to={`/meeting/${meeting.slug}`} className="meeting-cover">
+        {!coverLoaded && <span className="meet-skel meet-skel-cover meet-skel-cover-fill" aria-hidden="true"/>}<img className={`meeting-cover-img ${coverLoaded ? "is-loaded" : ""}`} src={coverNear ? meetingImage(meeting) : undefined} alt="" loading="eager" decoding="async" fetchPriority={priority ? "high" : "auto"} draggable={false} onLoad={(event) => { const image = event.currentTarget; void (image.decode ? image.decode() : Promise.resolve()).catch(() => undefined).then(() => setCoverLoaded(true)); }} onError={() => setCoverLoaded(true)} ref={(node) => { if (coverNear && node?.complete && node.naturalWidth > 0 && !coverLoaded) setCoverLoaded(true); }}/>
         <span className={`meeting-status ${meeting.status === "live" ? "meeting-status-live" : ""}`}><span/>{getMeetingStateLabel(meeting)}</span>
         <span className="cover-open"><ArrowRight size={16}/></span>
       </Link>
@@ -1515,6 +1528,7 @@ function MeetingPage() {
         onClose={() => { mediaRetryRef.current++; setMediaPrompt(null); }}
       />}
       {pastNotesOpen && <div className="meeting-notes-archive-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPastNotesOpen(false); }}><section className="meeting-notes-archive" role="dialog" aria-modal="true" aria-labelledby="past-meeting-notes-title"><header><div><span className="section-overline">MEETING ARCHIVE</span><h2 id="past-meeting-notes-title">{pastNotes?.title || "Meeting notes"}</h2><p>{meeting.title} · {formatDate(meeting.startedAt || meeting.startsAt)}</p></div><button type="button" className="room-icon-button" onClick={() => setPastNotesOpen(false)} aria-label="Close meeting notes"><X size={18}/></button></header>{pastNotesLoading ? <div className="meeting-notes-archive-state"><LoaderCircle size={22} className="spin"/> Loading saved notes…</div> : pastNotesError ? <div className="meeting-notes-archive-state meeting-notes-archive-error" role="alert">{pastNotesError}<button type="button" onClick={() => { setPastNotesOpen(false); window.setTimeout(() => setPastNotesOpen(true), 0); }}>Try again</button></div> : <><article className="meeting-notes-archive-content" dangerouslySetInnerHTML={{ __html: pastNotes?.contentHtml || "<p>No notes were saved for this meeting.</p>" }}/><footer><span>Last saved {pastNotes?.updatedAt ? formatDate(pastNotes.updatedAt) : "—"}{pastNotes?.updatedByName ? ` · ${pastNotes.updatedByName}` : ""}</span><button type="button" className="button button-primary button-small" onClick={() => downloadMeetingNotesPdf(meeting.title, meeting.startedAt || meeting.startsAt, pastNotes?.title || "Meeting notes", pastNotes?.contentHtml || "")}><Download size={15}/> Export PDF</button></footer></>}</section></div>}
+      <MobilePillNav active="home" goTab={(event, to) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return; event.preventDefault(); event.currentTarget.blur(); startTransition(() => navigate(to)); }}/>
     </div>
   );
 }
@@ -1815,7 +1829,7 @@ function MeetingRoomPage({ slug, isActive }: { slug: string; isActive: boolean }
 
 function BackgroundMeetingDock({ title, disconnected, onReturn, onLeave }: { title: string; disconnected: boolean; onReturn: () => void; onLeave: () => void }) {
   const { pathname } = useLocation();
-  const aboveNav = pathname === "/" || pathname === "/recordings" || pathname === "/ijambo" || pathname === "/admin";
+  const aboveNav = pathname === "/" || pathname === "/recordings" || pathname === "/ijambo" || pathname === "/admin" || pathname.startsWith("/ijambo/") || pathname.startsWith("/meeting/");
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const participants = useParticipants();
   const [micBusy, setMicBusy] = useState(false);

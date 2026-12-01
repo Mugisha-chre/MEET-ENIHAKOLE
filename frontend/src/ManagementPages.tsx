@@ -7,6 +7,7 @@ import { CustomSelect, type SelectOption } from "./CustomSelect";
 import { patchCache, readCache, writeCache } from "./cache";
 import { IjamboAudioAdmin } from "./IjamboAudioAdmin";
 import { askConfirm } from "./dialogs";
+import { observeNear } from "./nearViewport";
 
 function messageOf(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
@@ -148,9 +149,8 @@ function LazyMount({ children, fallback }: { children: ReactNode; fallback: Reac
     if (visible) return;
     const node = ref.current;
     if (!node) return;
-    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) { setVisible(true); observer.disconnect(); } }, { rootMargin: "320px 0px" });
-    observer.observe(node);
-    return () => observer.disconnect();
+    // Mounts well ahead of the scroll position (about two screens), so a skeleton is rarely ever seen.
+    return observeNear(node, () => setVisible(true), 1800);
   }, [visible]);
   return <div className="lazy-mount" ref={ref}>{visible ? children : fallback}</div>;
 }

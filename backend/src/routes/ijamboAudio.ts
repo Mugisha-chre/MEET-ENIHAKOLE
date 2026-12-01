@@ -28,7 +28,10 @@ const audioMetaSchema = z.object({
   coverUrl: z.string().trim().max(1000).refine((value) => !value || /^https:\/\//i.test(value), "Cover art must use HTTPS.").default(""),
   active: z.boolean().default(true),
 });
-const MAX_AUDIO_BYTES = 7 * 1024 * 1024;
+// The legacy JSON upload is capped by the 16 MB request body. Real uploads go straight to Cloudinary (see /upload-signature + /finalize), which has no size limit of its own here.
+const MAX_AUDIO_BYTES = 11 * 1024 * 1024;
+const AUDIO_FOLDER = "meet-enihakole/ijambo-audio";
+const MAX_AUDIO_SECONDS = 3600;
 const MAX_COVER_BYTES = 2 * 1024 * 1024;
 
 function detectAudioSignature(bytes: Buffer, extension: string): boolean {
@@ -67,6 +70,17 @@ async function removeCloudinaryAsset(publicId: string, resourceType: "image" | "
     cloudinary.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret, secure: true });
     await cloudinary.uploader.destroy(publicId, { resource_type: resourceType, type: "upload", invalidate: true });
   } catch (error) { console.warn("[ijambo-audio/cleanup] Cloudinary cleanup failed", error instanceof Error ? error.message : "unknown"); }
+}
+/**
+ * Playback URL that keeps the ORIGINAL audio untouched (no bitrate cap, no re-encoding), so nothing is lost after upload.
+ * Only OGG is converted, because iPhones cannot play it; that conversion uses a 320 kbps ceiling.
+ */
+function playbackUrlFor(secureUrl: string, extension: string) {
+  if (extension === "ogg") return secureUrl.replace("/video/upload/", "/video/upload/ac_mp3,br_320k/").replace(/\.(mp3|m4a|wav|ogg)(?=($|\?))/i, ".mp3");
+  return secureUrl;
+}
+function mimeTypeFor(extension: string) {
+  return extension === "m4a" ? "audio/mp4" : extension === "wav" ? "audio/wav" : "audio/mpeg";
 }
 function safeTrack(track: any) {
   return { id: String(track._id), title: track.title, artist: track.artist || "", tags: track.tags || [], genre: track.genre || "", moods: track.moods || [], isFeatured: Boolean(track.isFeatured), featuredOrder: track.featuredOrder || 0, suggestedStart: track.suggestedStart || 0, coverUrl: track.coverUrl || "", audioUrl: track.audioUrl, duration: track.duration, waveform: track.waveform || [], usageCount: track.usageCount || 0, createdAt: track.createdAt };
@@ -157,7 +171,7 @@ router.post("/", uploadLimiter, requireAuth, requireRegisteredAuth, requireSyste
   const match = dataUrl.match(/^data:audio\/(?:mpeg|mp4|m4a|x-m4a|wav|x-wav|vnd\.wave|ogg|aac|x-aac);base64,([A-Za-z0-9+/=]+)$/i);
   if (!match) return res.status(400).json({ error: "The uploaded audio file has an invalid media type." });
   const bytes = Buffer.from(match[1], "base64");
-  if (!bytes.length || bytes.length > MAX_AUDIO_BYTES) return res.status(413).json({ error: "Audio files must be 7 MB or smaller." });
+  if (!bytes.length || bytes.length > MAX_AUDIO_BYTES) return res.status(413).json({ error: "This upload path accepts files up to 11 MB. Larger files are sent directly and have no size limit." });
   if (!detectAudioSignature(bytes, extension)) return res.status(400).json({ error: "The file content does not match its audio extension." });
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
   const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
@@ -177,7 +191,7 @@ router.post("/", uploadLimiter, requireAuth, requireRegisteredAuth, requireSyste
     const duration = Math.round(Number(uploaded.duration) * 100) / 100;
     // Waveform peaks are generated on the server from decoded mono PCM. No browser AudioContext is used.
     const waveform = await createAudioWaveformPeaks(bytes, duration);
-    const playableUrl = uploaded.secure_url.replace("/video/upload/", "/video/upload/ac_mp3,br_128k/").replace(/\.(mp3|m4a|wav|ogg)(?=($|\?))/i, ".mp3");
+    const playableUrl = playbackUrlFor(uploaded.secure_url, extension);
 
     let coverUrl = parsed.data.coverUrl || "";
     const coverDataUrl = typeof req.body?.coverDataUrl === "string" ? req.body.coverDataUrl : "";
@@ -201,7 +215,7 @@ router.post("/", uploadLimiter, requireAuth, requireRegisteredAuth, requireSyste
 
     const track = await IjamboAudio.create({
       ...parsed.data, coverUrl, suggestedStart: Math.min(parsed.data.suggestedStart, Math.max(0, duration - 5)),
-      audioUrl: playableUrl, cloudinaryPublicId: audioPublicId, mimeType: "audio/mpeg", duration, waveform,
+      audioUrl: playableUrl, cloudinaryPublicId: audioPublicId, mimeType: mimeTypeFor(extension), duration, waveform,
     });
     return res.status(201).json({ track: safeTrack(track.toObject()) });
   } catch (error) {
@@ -209,6 +223,80 @@ router.post("/", uploadLimiter, requireAuth, requireRegisteredAuth, requireSyste
     if (coverPublicId) await removeCloudinaryAsset(coverPublicId, "image");
     console.error("[ijambo-audio/upload] failed", error instanceof Error ? error.message : "unknown");
     return res.status(502).json({ error: error instanceof Error && error.message.includes("FFmpeg") ? "Server audio waveform processing is unavailable. Configure FFMPEG_PATH or install FFmpeg on the API service." : "The audio upload did not complete." });
+  }
+});
+
+/** Step 1 of a direct upload: the browser receives a short-lived signature and sends the file straight to Cloudinary (any size, in chunks). */
+router.post("/upload-signature", uploadLimiter, requireAuth, requireRegisteredAuth, requireSystemAdmin, (_req, res) => {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
+  const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();
+  if (!cloudName || !apiKey || !apiSecret) return res.status(503).json({ error: "Audio uploads need Cloudinary credentials on the server." });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = crypto.createHash("sha1").update(`folder=${AUDIO_FOLDER}&timestamp=${timestamp}${apiSecret}`).digest("hex");
+  return res.json({ cloudName, apiKey, timestamp, folder: AUDIO_FOLDER, signature, uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/video/upload` });
+});
+
+/** Step 2: the file is already on Cloudinary. Verify it there (never trust the browser), build the waveform and save the track. */
+router.post("/finalize", uploadLimiter, requireAuth, requireRegisteredAuth, requireSystemAdmin, async (req, res) => {
+  const parsed = audioMetaSchema.safeParse(req.body?.metadata ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Enter a track title and valid audio details." });
+  const publicId = typeof req.body?.publicId === "string" ? req.body.publicId.trim() : "";
+  const filename = typeof req.body?.filename === "string" ? req.body.filename.trim().slice(0, 180) : "";
+  const extension = filename.split(".").pop()?.toLowerCase() || "";
+  if (!["mp3", "m4a", "wav", "ogg"].includes(extension)) return res.status(400).json({ error: "Only MP3, M4A, WAV, and OGG files are supported." });
+  if (!publicId.startsWith(`${AUDIO_FOLDER}/`) || publicId.length > 300 || /[^A-Za-z0-9_\-/.]/.test(publicId)) return res.status(400).json({ error: "The uploaded audio reference is invalid." });
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+  const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
+  const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();
+  if (!cloudName || !apiKey || !apiSecret) return res.status(503).json({ error: "Audio uploads need Cloudinary credentials on the server." });
+
+  let coverPublicId = "";
+  try {
+    cloudinary.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret, secure: true });
+    const asset = await cloudinary.api.resource(publicId, { resource_type: "video", type: "upload" }) as { secure_url?: string; duration?: number };
+    const duration = Math.round(Number(asset.duration) * 100) / 100;
+    let secureUrl = typeof asset.secure_url === "string" ? asset.secure_url : "";
+    let hostname = "";
+    try { hostname = new URL(secureUrl).hostname; } catch { /* handled below */ }
+    if (!secureUrl || hostname !== "res.cloudinary.com") { await removeCloudinaryAsset(publicId, "video"); return res.status(502).json({ error: "The uploaded audio could not be verified." }); }
+    if (!Number.isFinite(duration) || duration < 5 || duration > MAX_AUDIO_SECONDS) {
+      await removeCloudinaryAsset(publicId, "video");
+      return res.status(400).json({ error: "The audio must be between 5 seconds and 60 minutes long." });
+    }
+    // Waveform peaks come from the server (ffmpeg reads the stored file by URL), so the browser never decodes a whole track.
+    const waveform = await createAudioWaveformPeaks(secureUrl, duration);
+
+    let coverUrl = parsed.data.coverUrl || "";
+    const coverDataUrl = typeof req.body?.coverDataUrl === "string" ? req.body.coverDataUrl : "";
+    if (coverDataUrl) {
+      const coverMatch = coverDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+      if (!coverMatch) { await removeCloudinaryAsset(publicId, "video"); return res.status(400).json({ error: "Cover art must be a JPEG, PNG, or WebP image." }); }
+      const coverBytes = Buffer.from(coverMatch[2], "base64");
+      if (!coverBytes.length || coverBytes.length > MAX_COVER_BYTES || !detectImageSignature(coverBytes, coverMatch[1].toLowerCase())) {
+        await removeCloudinaryAsset(publicId, "video");
+        return res.status(400).json({ error: "Cover art must be a valid image no larger than 2 MB." });
+      }
+      const coverResponse = await signedCloudinaryUpload(coverDataUrl, "image", "meet-enihakole/ijambo-covers", "c_fill,g_auto,w_320,h_320,q_auto,f_auto");
+      const coverResult = await coverResponse.json().catch(() => ({})) as { secure_url?: string; public_id?: string; error?: { message?: string } };
+      if (!coverResponse.ok || !coverResult.secure_url || !coverResult.public_id) {
+        await removeCloudinaryAsset(publicId, "video");
+        return res.status(502).json({ error: coverResult.error?.message || "Cover art could not be stored." });
+      }
+      coverPublicId = coverResult.public_id;
+      coverUrl = coverResult.secure_url.replace("/image/upload/", "/image/upload/c_fill,g_auto,w_320,h_320,q_auto,f_auto/");
+    }
+
+    const track = await IjamboAudio.create({
+      ...parsed.data, coverUrl, suggestedStart: Math.min(parsed.data.suggestedStart, Math.max(0, duration - 5)),
+      audioUrl: playbackUrlFor(secureUrl, extension), cloudinaryPublicId: publicId, mimeType: mimeTypeFor(extension), duration, waveform,
+    });
+    return res.status(201).json({ track: safeTrack(track.toObject()) });
+  } catch (error) {
+    await removeCloudinaryAsset(publicId, "video");
+    if (coverPublicId) await removeCloudinaryAsset(coverPublicId, "image");
+    console.error("[ijambo-audio/finalize] failed", error instanceof Error ? error.message : "unknown");
+    return res.status(502).json({ error: error instanceof Error && error.message.includes("FFmpeg") ? "Server audio waveform processing is unavailable. Configure FFMPEG_PATH or install FFmpeg on the API service." : "The audio could not be finished. Please try the upload again." });
   }
 });
 

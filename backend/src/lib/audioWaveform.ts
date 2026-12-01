@@ -7,7 +7,9 @@ const MAX_PCM_BYTES = 16 * 1024 * 1024;
  * Decode a compressed source on the server and keep only a compact peak envelope.
  * The client never has to download/decode a full track to draw its trim waveform.
  */
-export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number): Promise<number[]> {
+export function createAudioWaveformPeaks(source: Buffer | string, durationSeconds: number): Promise<number[]> {
+  const fromUrl = typeof source === "string";
+  if (fromUrl && !/^https:\/\/res\.cloudinary\.com\//i.test(source)) return Promise.reject(new Error("Audio source must be a Cloudinary HTTPS URL."));
   if (!source.length || !Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > 3600) {
     return Promise.reject(new Error("Audio duration must be between 1 second and 60 minutes."));
   }
@@ -21,9 +23,9 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(executable, [
-        "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vn",
+        "-hide_banner", "-loglevel", "error", "-i", fromUrl ? source : "pipe:0", "-vn",
         "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "pipe:1",
-      ], { stdio: ["pipe", "pipe", "pipe"] });
+      ], { stdio: [fromUrl ? "ignore" : "pipe", "pipe", "pipe"] });
     } catch (error) {
       reject(error);
       return;
@@ -36,7 +38,7 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
     let carry: Buffer = Buffer.alloc(0);
     let stderr = "";
     let settled = false;
-    const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), fromUrl ? 300_000 : 60_000);
     timer.unref?.();
 
     const finish = (error?: Error) => {
@@ -54,7 +56,7 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
     const stdout = child.stdout;
     const stderrStream = child.stderr;
     const stdin = child.stdin;
-    if (!stdout || !stderrStream || !stdin) {
+    if (!stdout || !stderrStream || (!fromUrl && !stdin)) {
       child.kill("SIGKILL");
       finish(new Error("FFmpeg streams could not be initialized."));
       return;
@@ -88,7 +90,9 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
       if (peaks.length < 16) return finish(new Error("Could not extract a usable waveform from this audio file."));
       finish();
     });
-    stdin.once("error", (error) => finish(new Error(`Audio could not be decoded: ${error.message}`)));
-    stdin.end(source);
+    if (stdin && !fromUrl) {
+      stdin.once("error", (error) => finish(new Error(`Audio could not be decoded: ${error.message}`)));
+      stdin.end(source);
+    }
   });
 }
