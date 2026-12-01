@@ -4,9 +4,9 @@ export function IjamboBackgroundArt({ backgroundId }: { backgroundId: string }) 
   const background = resolveIjamboBackground(backgroundId);
   const art = background.definition.art;
   if (art === "sunrise") return <svg className="ij-art ij-art-scene" viewBox="0 0 390 800" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><circle cx="195" cy="470" r="150" fill="#ffe3a6" opacity=".18"/><circle cx="195" cy="470" r="104" fill="#ffe3a6" opacity=".22"/><circle cx="195" cy="470" r="66" fill="#fff3cf" opacity=".96"/><path d="M0 505 Q90 445 190 495 T390 475 V800 H0z" fill="#6b2a45"/><path d="M0 545 Q110 495 220 540 T390 515 V800 H0z" fill="#4a1e2c"/><path d="M0 595 Q130 555 250 590 T390 575 V800 H0z" fill="#2a0f1b"/></svg>;
-  if (art === "midnight" || art === "stars") return <div className="ij-art ij-art-stars" aria-hidden="true"><span className="ij-moon"/></div>;
-  if (art === "royal" || art === "rays") return <div className="ij-art ij-art-rays" aria-hidden="true"><span className="ij-art-cross"/></div>;
-  if (art === "cream" || art === "frame") return <div className="ij-art ij-art-frame" aria-hidden="true"><svg viewBox="0 0 26 36" className="ij-frame-cross"><path d="M10 0h6v10h10v6H16v20h-6V16H0v-6h10z" fill="currentColor"/></svg></div>;
+  if (art === "stars") return <div className="ij-art ij-art-stars" aria-hidden="true"><span className="ij-moon"/></div>;
+  if (art === "rays") return <div className="ij-art ij-art-rays" aria-hidden="true"><span className="ij-art-cross"/></div>;
+  if (art === "frame") return <div className="ij-art ij-art-frame" aria-hidden="true"><svg viewBox="0 0 26 36" className="ij-frame-cross"><path d="M10 0h6v10h10v6H16v20h-6V16H0v-6h10z" fill="currentColor"/></svg></div>;
   if (art === "glow") return <div className="ij-art ij-art-glow" aria-hidden="true"><i className="ij-ring ij-ring-a"/><i className="ij-ring ij-ring-b"/><span className="ij-bigquote">“</span></div>;
 
   const seed = Number(background.id.slice(-3)) || 1;
