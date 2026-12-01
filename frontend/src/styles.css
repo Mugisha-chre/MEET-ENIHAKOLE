@@ -5170,3 +5170,37 @@ html.ijambo-route .page-footer, html.ijambo-route .pwa-install { display: none; 
 .ij-studio-snap-guide.is-vertical { top: 0; bottom: 0; left: 50%; width: 1px; }
 .ij-studio-snap-guide.is-horizontal { left: 0; right: 0; top: 50%; height: 1px; }
 .ij-layer-delete { position: absolute; z-index: 10; top: -33px; left: 50%; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgba(255,255,255,.3); border-radius: 50%; color: #fff; background: #551b33; cursor: pointer; transform: translateX(-50%); }
+
+/* ───────── Ijambo refinements: instant reveal, speaker control, consistent layout, studio without bottom nav ───────── */
+.ij-page { --ij-nav-h: calc(64px + env(safe-area-inset-bottom, 0px)); --ij-row-b: calc(var(--ij-nav-h) + 14px); --ij-body-b: calc(var(--ij-nav-h) + 118px); }
+@media (min-width: 721px) { .ij-page { --ij-nav-h: 0px; --ij-row-b: 24px; --ij-body-b: 150px; } }
+/* Nothing is drawn (feed, menu, create/edit/delete icons) until the first post and its music are ready. */
+.ij-stage { transition: opacity .28s ease; }
+.ij-page:not(.ij-ready) .ij-stage { opacity: 0; pointer-events: none; }
+/* Bottom stack, from the navigation up: music chip + speaker, description, then the like/save/share rail. */
+.ij-body { padding-bottom: var(--ij-body-b); }
+.ij-theme-sunrise .ij-body { padding-bottom: calc(var(--ij-body-b) + 60px); }
+.ij-caption, .ij-rail { bottom: calc(var(--ij-row-b) + 50px); }
+.ij-music-row { position: absolute; z-index: 6; left: 22px; right: 84px; bottom: var(--ij-row-b); display: flex; align-items: center; gap: 8px; min-height: 38px; }
+.ij-music-row .ij-published-music { position: static; left: auto; bottom: auto; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 46px); min-height: 38px; padding: 0 13px; }
+.ij-music-row .ij-published-music b { font-size: 11px; }
+.ij-speaker { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 1px solid rgba(255,255,255,.2); border-radius: 50%; color: #fff; background: rgba(8,15,13,.72); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.ij-speaker:active { transform: scale(.92); }
+.ij-speaker:focus-visible { outline: 2px solid #ddbd83; outline-offset: 2px; }
+.ij-speaker.is-muted { border-color: rgba(255,255,255,.34); background: #8f2141; }
+.ij-speaker svg { pointer-events: none; }
+/* Published text sits on the same 9:16 canvas used in the creator, centred above the navigation, so every screen shows the same layout. */
+.ij-published-stage { position: absolute; left: 0; right: 0; top: 0; bottom: var(--ij-nav-h); z-index: 3; display: grid; place-items: center; container-type: size; pointer-events: none; }
+.ij-published-stage .ij-published-layers { position: relative; inset: auto; z-index: auto; width: min(100cqw, calc(100cqh * 9 / 16)); aspect-ratio: 9 / 16; }
+/* Top-right controls: create (app dark red) with icon-only edit / delete beneath it. */
+.ij-create { top: calc(14px + env(safe-area-inset-top, 0px)); right: 14px; border: 1px solid rgba(255,255,255,.28); background: #8f2141; }
+.ij-owner-tools { left: auto; right: 14px; top: calc(64px + env(safe-area-inset-top, 0px)); flex-direction: column; gap: 8px; }
+.ij-owner-tools button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; gap: 0; border-radius: 50%; }
+.ij-owner-tools button svg { pointer-events: none; }
+/* Creator / editor: no bottom navigation, and our confirm sheet always stacks above it. */
+html.ijambo-studio-open .mobile-pill-nav, html.ijambo-studio-open .pwa-install { display: none !important; }
+.confirm-prompt-backdrop { z-index: 200000; }
+.ij-edit-track-sheet { display: grid; gap: 14px; max-height: 88dvh; overflow-y: auto; }
+.ij-edit-track-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ij-edit-track-head h3 { margin: 0; }
+.ij-edit-track-sheet .confirm-end-actions .button-primary { flex: 1 1 0; }

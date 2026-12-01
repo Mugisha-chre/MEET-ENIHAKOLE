@@ -5,6 +5,7 @@ import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
 import { IJAMBO_BACKGROUNDS, type IjamboBackgroundCategory, resolveIjamboBackground } from "../shared/ijamboBackgrounds";
 import type { IjamboPost } from "./ijamboPosts";
 import { ijamboAudioEngine } from "./ijamboAudioEngine";
+import { askConfirm } from "./dialogs";
 import type { IjamboAudioTrack as AudioTrack, IjamboEditorDraft as EditorDraft, IjamboLayer as Layer } from "./ijamboStudioTypes";
 
 const IjamboAudioPicker = lazy(() => import("./IjamboAudioPicker"));
@@ -239,8 +240,18 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   };
   function saveDraft() { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); setSavedMessage("Draft saved on this device"); window.setTimeout(() => setSavedMessage(""), 2200); } catch { setSavedMessage("Draft storage is unavailable"); } }
 
-  const closeStudio = () => {
-    if (!window.confirm("Discard your unsaved Ijambo changes?")) return;
+  const discardAsking = useRef(false);
+  // Hide the app's bottom navigation for as long as the creator/editor is open.
+  useEffect(() => {
+    document.documentElement.classList.add("ijambo-studio-open");
+    return () => document.documentElement.classList.remove("ijambo-studio-open");
+  }, []);
+  const closeStudio = async (fromBackButton = false) => {
+    if (discardAsking.current) return;
+    discardAsking.current = true;
+    const accepted = await askConfirm("Discard your unsaved Ijambo changes?", { title: "Discard your changes?", confirmLabel: "Yes, discard", cancelLabel: "Keep editing", tone: "danger" });
+    discardAsking.current = false;
+    if (!accepted) { if (fromBackButton) window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
     ijamboAudioEngine.stop(true);
     localStorage.removeItem(DRAFT_KEY);
     onClose();
@@ -251,7 +262,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
       if (audioSheet) { closeAudioSheet(); window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
       if (showBackgrounds) { setShowBackgrounds(false); window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
       if (toolSheet) { setToolSheet(null); window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
-      closeStudio();
+      void closeStudio(true);
     };
     window.history.pushState({ ijamboStudio: true }, "", window.location.href);
     window.addEventListener("popstate", onPopState);
@@ -271,7 +282,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
 
   return <div className="ij-studio ij-studio-immersive" role="dialog" aria-modal="true" aria-label={initialPost ? "Edit Ijambo post" : "Create an Ijambo post"}>
     <header className="ij-studio-top ij-studio-toolbar">
-      <button type="button" onClick={closeStudio} aria-label="Close editor"><X size={21}/></button>
+      <button type="button" onClick={() => void closeStudio()} aria-label="Close editor"><X size={21}/></button>
       <button type="button" disabled={!historyRef.current.length} onClick={undo} aria-label="Undo"><Undo2 size={19}/></button>
       <button type="button" disabled={!futureRef.current.length} onClick={redo} aria-label="Redo"><Redo2 size={19}/></button>
       <div className="ij-studio-brand"><b>{initialPost ? "Edit Ijambo" : "Create Ijambo"}</b><small>Build a word worth sharing</small></div>

@@ -111,6 +111,29 @@ class IjamboAudioEngine {
     });
   }
 
+  /** Starts buffering a track (and parks it on its clip start) before anything asks to play it, so playback begins instantly. */
+  warm(url: string, start = 0) {
+    const element = this.getElement();
+    if (!element || !url || !element.paused) return;
+    if (element.src !== url) { element.src = url; element.load(); }
+    const seek = () => { try { if (start > 0 && Math.abs(element.currentTime - start) > 0.1) element.currentTime = Math.min(start, Math.max(0, (element.duration || start + 1) - 0.1)); } catch { /* metadata not ready */ } };
+    if (element.readyState >= HTMLMediaElement.HAVE_METADATA) seek(); else element.addEventListener("loadedmetadata", seek, { once: true });
+  }
+
+  /** Resolves true once the given track can play without stalling, or false after `timeoutMs` (never rejects). */
+  whenReady(url: string, timeoutMs = 2000) {
+    const element = this.getElement();
+    if (!element || !url) return Promise.resolve(false);
+    if (element.src === url && element.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !element.seeking) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      const done = (value: boolean) => { window.clearTimeout(timer); element.removeEventListener("canplay", onReady); element.removeEventListener("error", onFail); resolve(value); };
+      const onReady = () => { if (element.src === url && element.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !element.seeking) done(true); };
+      const onFail = () => done(false);
+      const timer = window.setTimeout(() => done(false), timeoutMs);
+      element.addEventListener("canplay", onReady); element.addEventListener("error", onFail);
+    });
+  }
+
   async play(url: string, start = 0, end = 0, options: PlayOptions = {}) {
     const element = this.getElement();
     if (!element || !url) return false;

@@ -11,7 +11,7 @@ import {
   PictureInPicture2, Hand, Send, MonitorUp, MicOff, Maximize2, Minimize2, ChevronLeft, ChevronRight, Smile, ChevronDown, Download,
   MousePointer2, MoveUpRight, Eraser, WifiOff, Eye, EyeOff, PenLine, Undo2, Settings2,
   BookOpen, Smartphone, Headphones, LifeBuoy, Mail,
-  Pencil, Camera, Repeat, FileText, Bold, Italic, Underline, List, ListOrdered, Heading1, Heading2, IndentIncrease, IndentDecrease, Lightbulb,
+  Pencil, Camera, Repeat, FileText, Bold, Italic, Underline, List, ListOrdered, Heading1, Heading2, IndentIncrease, IndentDecrease, Lightbulb, Trash2,
 } from "lucide-react";
 import { api, ApiError, clearAuthToken, getKnownEmail, getRegisteredAuthToken, getGuestProfile, rememberKnownEmail, saveAuthToken, saveGuestAuthToken, type MeetingNotesPayload } from "./api";
 import { AdminCenterPage, AudioRecordingPlayer, RecordingsPage } from "./ManagementPages";
@@ -21,6 +21,7 @@ import { GoogleContinueButton, ProfilePhoto, avatarColor, googleSignOut, hiResPh
 import { RoomTipCard, useRoomTips, useWeakNetworkTip, type RoomTip } from "./RoomTips";
 import { BibleVersePreparation, BibleVerseLiveTools } from "./BibleVerseTools";
 import { IjamboPage } from "./IjamboPage";
+import { askConfirm, type DialogRequest } from "./dialogs";
 
 interface AppContextValue {
   user: User | null;
@@ -627,6 +628,7 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {activeRoomSlug && <MeetingRoomPage key={activeRoomSlug} slug={activeRoomSlug} isActive={activeRoomVisible}/>}
+      <DialogHost />
       {logoutAsk && <ConfirmPrompt icon={<LogOut size={26}/>} title="Log out of your account?" message="You will need to log in again to host prayers or see your recordings. Guests can still join with a name." confirmLabel="Yes, log out" cancelLabel="No, stay logged in" onCancel={() => setLogoutAsk(false)} onConfirm={() => { setLogoutAsk(false); performLogout(); }}/>}
       {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onAuthenticated={completeAuth} currentName={user?.displayName} />}
       <LoginReminder loggedIn={Boolean(user)} blocked={authOpen || logoutAsk || scheduleOpen || Boolean(activeRoomSlug) || /^\/(room|meeting)\//.test(location.pathname) || /^\/ijambo(?:\/|$)/.test(location.pathname)} onLogin={openAuth} />
@@ -1856,7 +1858,22 @@ function ConfirmEndModal({ busy, onCancel, onConfirm }: { busy: boolean; onCance
 }
 
 /** Yes/No confirmation used for logging out and leaving the room. Centered card on desktop, bottom sheet on phones. */
-function ConfirmPrompt({ icon, title, message, confirmLabel, cancelLabel, onConfirm, onCancel }: { icon: ReactNode; title: string; message: string; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void }) {
+/** Renders every askConfirm() request (one at a time) with the app's own confirm sheet, replacing browser confirm windows. */
+function DialogHost() {
+  const [queue, setQueue] = useState<DialogRequest[]>([]);
+  useEffect(() => {
+    const onRequest = (event: Event) => { const detail = (event as CustomEvent<DialogRequest>).detail; if (detail) setQueue((current) => [...current, detail]); };
+    window.addEventListener("meet-confirm", onRequest);
+    return () => window.removeEventListener("meet-confirm", onRequest);
+  }, []);
+  const current = queue[0];
+  const settle = useCallback((accepted: boolean) => { setQueue((items) => { items[0]?.resolve(accepted); return items.slice(1); }); }, []);
+  if (!current) return null;
+  const danger = current.tone !== "primary";
+  return <ConfirmPrompt key={queue.length + current.message} icon={danger ? <Trash2 size={26}/> : <CircleHelp size={26}/>} title={current.title || "Please confirm"} message={current.message} confirmLabel={current.confirmLabel || "Yes, continue"} cancelLabel={current.cancelLabel || "Cancel"} tone={current.tone || "danger"} onCancel={() => settle(false)} onConfirm={() => settle(true)}/>;
+}
+
+function ConfirmPrompt({ icon, title, message, confirmLabel, cancelLabel, onConfirm, onCancel, tone = "danger" }: { icon: ReactNode; title: string; message: string; confirmLabel: string; cancelLabel: string; onConfirm: () => void; onCancel: () => void; tone?: "danger" | "primary" }) {
   useBackClose(true, onCancel);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onCancel(); };
@@ -1872,7 +1889,7 @@ function ConfirmPrompt({ icon, title, message, confirmLabel, cancelLabel, onConf
         <p id="confirm-prompt-text">{message}</p>
         <div className="confirm-end-actions">
           <button type="button" className="button button-soft" onClick={onCancel} autoFocus>{cancelLabel}</button>
-          <button type="button" className="button button-danger" onClick={onConfirm}>{confirmLabel}</button>
+          <button type="button" className={`button ${tone === "primary" ? "button-primary" : "button-danger"}`} onClick={onConfirm}>{confirmLabel}</button>
         </div>
       </section>
     </div>,
@@ -4649,7 +4666,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     } catch { /* Status refreshes automatically after a reconnect. */ }
   }
   async function startRecording() {
-    if (role !== "host" || recordingBusy || !window.confirm("Start an audio-only recording? Every connected participant will receive a consent request. Only synchronized meeting audio is captured; camera video is never recorded.")) return;
+    if (role !== "host" || recordingBusy || !(await askConfirm("Start an audio-only recording? Every connected participant will receive a consent request. Only synchronized meeting audio is captured; camera video is never recorded.", { title: "Start audio recording?", confirmLabel: "Start recording", cancelLabel: "Cancel", tone: "primary" }))) return;
     setRecordingBusy(true);
     try {
       const result = await api.startRecording(meeting.slug);
@@ -4660,7 +4677,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     } finally { setRecordingBusy(false); }
   }
   async function stopRecording() {
-    if (role !== "host" || recordingBusy || !recordingState || !window.confirm("Stop the audio recording and save it to your recordings library?")) return;
+    if (role !== "host" || recordingBusy || !recordingState || !(await askConfirm("Stop the audio recording and save it to your recordings library?", { title: "Stop recording?", confirmLabel: "Stop and save", cancelLabel: "Keep recording", tone: "primary" }))) return;
     setRecordingBusy(true);
     try {
       await api.stopRecording(meeting.slug);
@@ -4695,7 +4712,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
 
   async function moderateParticipant(participant: Participant, action: "mute-mic" | "disable-camera" | "remove" | "ban" | "request-unmute" | "request-camera") {
     if (role !== "host" || participant.isLocal || moderationBusy) return;
-    if ((action === "remove" || action === "ban") && !window.confirm(action === "ban" ? `Remove ${participantName(participant) || "this participant"} and block their account from rejoining?` : `Remove ${participantName(participant) || "this participant"} from the meeting?`)) return;
+    if ((action === "remove" || action === "ban") && !(await askConfirm(action === "ban" ? `Remove ${participantName(participant) || "this participant"} and block their account from rejoining?` : `Remove ${participantName(participant) || "this participant"} from the meeting?`, { title: "Remove participant?", confirmLabel: "Yes, remove", cancelLabel: "Cancel", tone: "danger" }))) return;
     setModerationBusy(participant.identity);
     try {
       const moderationResult = await api.moderateParticipant(meeting.slug, participant.identity, action);

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { AudioLines, LoaderCircle, Pause, Play, UploadCloud } from "lucide-react";
+import { createPortal } from "react-dom";
+import { AudioLines, LoaderCircle, Pause, Play, UploadCloud, X } from "lucide-react";
 import { api } from "./api";
 import { ijamboAudioEngine, type IjamboAudioStatus } from "./ijamboAudioEngine";
+import { askConfirm } from "./dialogs";
 
 type Track = { id: string; title: string; artist: string; tags: string[]; genre?: string; moods?: string[]; isFeatured?: boolean; featuredOrder?: number; suggestedStart?: number; coverUrl: string; audioUrl: string; duration: number; usageCount: number; active: boolean; deleted: boolean };
 function formatDuration(seconds: number) { const value = Math.max(0, Math.floor(seconds || 0)); return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`; }
@@ -13,6 +15,7 @@ export function IjamboAudioAdmin() {
   const [title, setTitle] = useState(""); const [artist, setArtist] = useState(""); const [tags, setTags] = useState("worship, instrumental"); const [genre, setGenre] = useState("Worship"); const [moods, setMoods] = useState("worship, calm"); const [coverUrl, setCoverUrl] = useState("");
   const [isFeatured, setIsFeatured] = useState(false); const [featuredOrder, setFeaturedOrder] = useState("0"); const [suggestedStart, setSuggestedStart] = useState("0");
   const [files, setFiles] = useState<File[]>([]); const [coverFile, setCoverFile] = useState<File | null>(null); const [busy, setBusy] = useState(""); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
+  const [editing, setEditing] = useState<{ track: Track; title: string; artist: string; tags: string; coverUrl: string; genre: string; moods: string; start: string; featured: boolean; order: string } | null>(null);
   const [previewId, setPreviewId] = useState(""); const [audioStatus, setAudioStatus] = useState<IjamboAudioStatus>({ playing: false, blocked: false, currentTime: 0, url: "" });
   const load = useCallback(async () => { try { const result = await api.adminIjamboAudio(); setTracks(result.tracks || []); setError(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load the audio library."); } }, []);
   useEffect(() => { void load(); }, [load]);
@@ -56,23 +59,20 @@ export function IjamboAudioAdmin() {
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update track."); }
     finally { setBusy(""); }
   }
-  async function edit(track: Track) {
-    const nextTitle = window.prompt("Track title", track.title); if (nextTitle === null) return;
-    const nextArtist = window.prompt("Artist or source", track.artist); if (nextArtist === null) return;
-    const nextTags = window.prompt("Tags, separated by commas", track.tags.join(", ")); if (nextTags === null) return;
-    const nextCover = window.prompt("Cover art URL (HTTPS, optional)", track.coverUrl || ""); if (nextCover === null) return;
-    const nextGenre = window.prompt("Genre", track.genre || ""); if (nextGenre === null) return;
-    const nextMoods = window.prompt("Mood tags, separated by commas", (track.moods || []).join(", ")); if (nextMoods === null) return;
-    const nextStart = window.prompt("Suggested start time in seconds", String(track.suggestedStart || 0)); if (nextStart === null) return;
-    const nextFeatured = window.confirm("Show this track in the featured carousel?");
-    const nextOrder = window.prompt("Featured order (lower appears first)", String(track.featuredOrder || 0)); if (nextOrder === null) return;
+  function edit(track: Track) {
+    setEditing({ track, title: track.title, artist: track.artist || "", tags: track.tags.join(", "), coverUrl: track.coverUrl || "", genre: track.genre || "", moods: (track.moods || []).join(", "), start: String(track.suggestedStart || 0), featured: Boolean(track.isFeatured), order: String(track.featuredOrder || 0) });
+  }
+  async function saveEdit() {
+    if (!editing) return;
+    const { track } = editing;
+    if (!editing.title.trim()) { setError("Track title is required."); return; }
     setBusy(track.id); setError("");
-    try { const result = await api.adminUpdateIjamboAudio(track.id, { title: nextTitle.trim(), artist: nextArtist.trim(), tags: nextTags.split(",").map((item) => item.trim()).filter(Boolean), genre: nextGenre.trim(), moods: nextMoods.split(",").map((item) => item.trim()).filter(Boolean), suggestedStart: Math.max(0, Number(nextStart) || 0), isFeatured: nextFeatured, featuredOrder: Math.max(0, Number(nextOrder) || 0), coverUrl: nextCover.trim() }); setTracks((current) => current.map((item) => item.id === track.id ? { ...item, ...result.track } : item)); }
+    try { const result = await api.adminUpdateIjamboAudio(track.id, { title: editing.title.trim(), artist: editing.artist.trim(), tags: editing.tags.split(",").map((item) => item.trim()).filter(Boolean), genre: editing.genre.trim(), moods: editing.moods.split(",").map((item) => item.trim()).filter(Boolean), suggestedStart: Math.max(0, Number(editing.start) || 0), isFeatured: editing.featured, featuredOrder: Math.max(0, Number(editing.order) || 0), coverUrl: editing.coverUrl.trim() }); setTracks((current) => current.map((item) => item.id === track.id ? { ...item, ...result.track } : item)); setEditing(null); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update track."); }
     finally { setBusy(""); }
   }
   async function remove(track: Track) {
-    if (!window.confirm(`Hide and remove “${track.title}” from the library? Existing published posts will keep their audio.`)) return;
+    if (!(await askConfirm(`Hide and remove “${track.title}” from the library? Existing published posts will keep their audio.`, { title: "Remove this track?", confirmLabel: "Yes, remove", cancelLabel: "Cancel", tone: "danger" }))) return;
     setBusy(track.id); setError("");
     try { await api.adminDeleteIjamboAudio(track.id); setTracks((current) => current.map((item) => item.id === track.id ? { ...item, active: false, deleted: true } : item)); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not remove track."); }
@@ -80,6 +80,12 @@ export function IjamboAudioAdmin() {
   }
 
   return <section className="ij-admin-audio">
+    {editing && createPortal(<div className="modal-backdrop confirm-prompt-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && busy !== editing.track.id) setEditing(null); }}><section className="modal-panel modal-panel-wide ij-edit-track-sheet" role="dialog" aria-modal="true" aria-label="Edit music track">
+      <header className="ij-edit-track-head"><h3>Edit track</h3><button type="button" className="icon-button" onClick={() => setEditing(null)} aria-label="Close"><X size={18}/></button></header>
+      <div className="ij-admin-fields"><label>Track title<input value={editing.title} maxLength={120} onChange={(event) => setEditing({ ...editing, title: event.target.value })}/></label><label>Artist or source<input value={editing.artist} maxLength={120} onChange={(event) => setEditing({ ...editing, artist: event.target.value })}/></label><label>Genre<input value={editing.genre} maxLength={40} onChange={(event) => setEditing({ ...editing, genre: event.target.value })}/></label><label>Mood tags (comma separated)<input value={editing.moods} onChange={(event) => setEditing({ ...editing, moods: event.target.value })}/></label><label>Tags (comma separated)<input value={editing.tags} onChange={(event) => setEditing({ ...editing, tags: event.target.value })}/></label><label>Suggested start (seconds)<input type="number" min="0" step="1" value={editing.start} onChange={(event) => setEditing({ ...editing, start: event.target.value })}/></label><label>Featured order<input type="number" min="0" step="1" value={editing.order} onChange={(event) => setEditing({ ...editing, order: event.target.value })}/></label><label>Cover art URL (HTTPS, optional)<input type="url" value={editing.coverUrl} onChange={(event) => setEditing({ ...editing, coverUrl: event.target.value })} placeholder="https://…"/></label></div>
+      <label className="ij-admin-featured"><input type="checkbox" checked={editing.featured} onChange={(event) => setEditing({ ...editing, featured: event.target.checked })}/> Show in the featured carousel</label>
+      <div className="confirm-end-actions"><button type="button" className="button button-soft" onClick={() => setEditing(null)}>Cancel</button><button type="button" className="button button-primary" disabled={busy === editing.track.id} onClick={() => void saveEdit()}>{busy === editing.track.id ? <><LoaderCircle size={16} className="spin"/> Saving…</> : "Save changes"}</button></div>
+    </section></div>, document.body)}
     <div className="admin-panel-heading"><div><h2>Ijambo music library</h2><p>Only the Super Admin can upload and curate music. Hidden and removed tracks remain playable on existing posts.</p></div></div>
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="admin-inline-empty" role="status">{notice}</div>}
     <form className="ij-admin-upload" onSubmit={(event) => void upload(event)}>
@@ -90,7 +96,7 @@ export function IjamboAudioAdmin() {
       <button className="button button-primary" type="submit" disabled={busy === "upload" || !files.length || (files.length === 1 && !title.trim())}>{busy === "upload" ? <><LoaderCircle size={16} className="spin"/> Uploading…</> : <><UploadCloud size={16}/> {files.length > 1 ? `Upload ${files.length} tracks` : "Upload track"}</>}</button>
     </form>
     <div className="ij-admin-track-list"><div className="admin-panel-heading"><div><h3>Library tracks</h3><p>Usage counts reflect currently published posts using each track.</p></div><button type="button" className="admin-action-button" onClick={() => void load()}>Refresh</button></div>
-      {tracks.length === 0 ? <div className="admin-inline-empty">No audio tracks have been added yet.</div> : tracks.map((track) => <article className="ij-admin-track" key={track.id}><button className="ij-admin-track-play" type="button" aria-label={previewId === track.id ? "Pause preview" : "Preview track"} onClick={() => togglePreview(track)}>{previewId === track.id && audioStatus.playing ? <Pause size={16}/> : <Play size={16}/>}</button>{track.coverUrl ? <img src={track.coverUrl} alt=""/> : <span className="ij-admin-cover"><AudioLines size={18}/></span>}<div className="ij-admin-track-main"><b>{track.title}</b><span>{track.artist || "Unknown artist"} · {formatDuration(track.duration)} · {track.usageCount} uses</span><small>{[track.genre, ...(track.moods || []), ...track.tags].filter(Boolean).join(" · ") || "No tags"} {track.isFeatured ? "· Featured" : ""} {track.deleted ? "· Removed" : track.active ? "· Active" : "· Hidden"}</small></div><div className="ij-admin-track-actions"><button type="button" disabled={busy === track.id || track.deleted} onClick={() => void edit(track)}>Edit</button><button type="button" disabled={busy === track.id || track.deleted} onClick={() => void toggleActive(track)}>{track.active ? "Hide" : "Show"}</button><button type="button" disabled={busy === track.id || track.deleted} onClick={() => void remove(track)}>Delete</button></div></article>)}
+      {tracks.length === 0 ? <div className="admin-inline-empty">No audio tracks have been added yet.</div> : tracks.map((track) => <article className="ij-admin-track" key={track.id}><button className="ij-admin-track-play" type="button" aria-label={previewId === track.id ? "Pause preview" : "Preview track"} onClick={() => togglePreview(track)}>{previewId === track.id && audioStatus.playing ? <Pause size={16}/> : <Play size={16}/>}</button>{track.coverUrl ? <img src={track.coverUrl} alt=""/> : <span className="ij-admin-cover"><AudioLines size={18}/></span>}<div className="ij-admin-track-main"><b>{track.title}</b><span>{track.artist || "Unknown artist"} · {formatDuration(track.duration)} · {track.usageCount} uses</span><small>{[track.genre, ...(track.moods || []), ...track.tags].filter(Boolean).join(" · ") || "No tags"} {track.isFeatured ? "· Featured" : ""} {track.deleted ? "· Removed" : track.active ? "· Active" : "· Hidden"}</small></div><div className="ij-admin-track-actions"><button type="button" disabled={busy === track.id || track.deleted} onClick={() => edit(track)}>Edit</button><button type="button" disabled={busy === track.id || track.deleted} onClick={() => void toggleActive(track)}>{track.active ? "Hide" : "Show"}</button><button type="button" disabled={busy === track.id || track.deleted} onClick={() => void remove(track)}>Delete</button></div></article>)}
     </div>
   </section>;
 }

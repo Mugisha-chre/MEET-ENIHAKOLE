@@ -6,6 +6,7 @@ import { ProfilePhoto } from "./google";
 import { CustomSelect, type SelectOption } from "./CustomSelect";
 import { patchCache, readCache, writeCache } from "./cache";
 import { IjamboAudioAdmin } from "./IjamboAudioAdmin";
+import { askConfirm } from "./dialogs";
 
 function messageOf(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
@@ -478,7 +479,7 @@ export function AdminCenterPage() {
     finally { setLoading((current) => ({ ...current, attendance: false })); }
   }
   async function terminate(meeting: any) {
-    if (!window.confirm(`Terminate “${meeting.title}” for everyone? This immediately disconnects all participants.`)) return;
+    if (!(await askConfirm(`Terminate “${meeting.title}” for everyone? This immediately disconnects all participants.`, { title: "End this meeting for everyone?", confirmLabel: "Yes, terminate", cancelLabel: "Cancel", tone: "danger" }))) return;
     setBusy(`terminate:${meeting.slug}`); setError("");
     try {
       await api.adminTerminateMeeting(meeting.slug);
@@ -492,7 +493,7 @@ export function AdminCenterPage() {
     finally { setBusy(""); }
   }
   async function deleteMeeting(meeting: any) {
-    if (!window.confirm(`Permanently delete “${meeting.title}”? This removes the meeting, its attendance history, private meeting messages, and associated recordings from Cloudinary and Backblaze B2. This cannot be undone.`)) return;
+    if (!(await askConfirm(`Permanently delete “${meeting.title}”? This removes the meeting, its attendance history, private meeting messages, and associated recordings from Cloudinary and Backblaze B2. This cannot be undone.`, { title: "Delete this meeting?", confirmLabel: "Yes, delete", cancelLabel: "Cancel", tone: "danger" }))) return;
     setBusy(`delete-meeting:${meeting.slug}`); setError("");
     try {
       await api.adminDeleteMeeting(meeting.slug);
@@ -509,7 +510,7 @@ export function AdminCenterPage() {
   }
   async function setUserStatus(user: any, status: "active" | "suspended") {
     const action = status === "suspended" ? "Suspend" : "Reactivate";
-    if (!window.confirm(`${action} ${user.displayName} (${user.email})? ${status === "suspended" ? "All current sessions will be revoked." : "They will be able to log in again."}`)) return;
+    if (!(await askConfirm(`${action} ${user.displayName} (${user.email})? ${status === "suspended" ? "All current sessions will be revoked." : "They will be able to log in again."}`, { title: `${action} this user?`, confirmLabel: `Yes, ${action.toLowerCase()}`, cancelLabel: "Cancel", tone: "danger" }))) return;
     setBusy(`user:${user.id}`); setError("");
     try {
       const result = await api.adminSetUserStatus(user.id, status);
@@ -529,7 +530,7 @@ export function AdminCenterPage() {
   }
   async function setMeetingPermission(user: any, allowed: boolean) {
     const verb = allowed ? "grant" : "revoke";
-    if (!window.confirm(`${allowed ? "Allow" : "Prevent"} ${user.displayName} (${user.email}) from creating and scheduling meetings? This permission takes effect on their next authorization check.`)) return;
+    if (!(await askConfirm(`${allowed ? "Allow" : "Prevent"} ${user.displayName} (${user.email}) from creating and scheduling meetings? This permission takes effect on their next authorization check.`, { title: allowed ? "Allow creating meetings?" : "Prevent creating meetings?", confirmLabel: "Yes, continue", cancelLabel: "Cancel", tone: "primary" }))) return;
     setBusy(`meeting-permission:${user.id}`); setError("");
     try {
       const result = await api.adminSetMeetingPermission(user.id, allowed);
@@ -543,7 +544,7 @@ export function AdminCenterPage() {
 
   async function setIjamboPermission(user: any, allowed: boolean) {
     const verb = allowed ? "grant" : "revoke";
-    if (!window.confirm(`${allowed ? "Allow" : "Prevent"} ${user.displayName} (${user.email}) from creating Ijambo posts?`)) return;
+    if (!(await askConfirm(`${allowed ? "Allow" : "Prevent"} ${user.displayName} (${user.email}) from creating Ijambo posts?`, { title: allowed ? "Allow creating Ijambo posts?" : "Prevent creating Ijambo posts?", confirmLabel: "Yes, continue", cancelLabel: "Cancel", tone: "primary" }))) return;
     setBusy(`ijambo-permission:${user.id}`); setError("");
     try {
       const result = await api.adminSetIjamboPermission(user.id, allowed);
@@ -555,7 +556,7 @@ export function AdminCenterPage() {
   }
 
   async function deleteUser(user: any) {
-    if (!window.confirm(`Permanently delete ${user.displayName} (${user.email})? This also deletes meetings they host, their meeting recordings, attendance data, private messages, and active sessions. This cannot be undone.`)) return;
+    if (!(await askConfirm(`Permanently delete ${user.displayName} (${user.email})? This also deletes meetings they host, their meeting recordings, attendance data, private messages, and active sessions. This cannot be undone.`, { title: "Delete this user?", confirmLabel: "Yes, delete", cancelLabel: "Cancel", tone: "danger" }))) return;
     setBusy(`delete-user:${user.id}`); setError("");
     try {
       await api.adminDeleteUser(user.id);
@@ -571,7 +572,7 @@ export function AdminCenterPage() {
     finally { setBusy(""); }
   }
   async function deleteRecording(item: any) {
-    if (!window.confirm(`Permanently delete the recording of “${item.meetingTitle}”? The authenticated Cloudinary video, derived media, and all Backblaze B2 staging versions will be removed.`)) return;
+    if (!(await askConfirm(`Permanently delete the recording of “${item.meetingTitle}”? The authenticated Cloudinary video, derived media, and all Backblaze B2 staging versions will be removed.`, { title: "Delete this recording?", confirmLabel: "Yes, delete", cancelLabel: "Cancel", tone: "danger" }))) return;
     const id = String(item._id); setBusy(`delete-recording:${id}`); setError("");
     try {
       await api.adminDeleteRecording(id);
