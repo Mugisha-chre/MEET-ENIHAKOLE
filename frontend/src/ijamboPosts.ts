@@ -4,6 +4,6 @@ export interface IjamboPost {
   id: string; theme: IjamboTheme; text: string; reference: string; caption: string; tags: string[]; likes: number;
   backgroundId?: string; likedByMe?: boolean; creatorId?: string; creatorName?: string; publishedAt?: string; updatedAt?: string;
   layers?: Array<{ id: string; text: string; x: number; y: number; scale: number; rotation: number; style: { fontFamily: "Lora" | "Manrope" | "Arial" | "Georgia"; fontSize: number; color: string; align: "left" | "center" | "right"; weight: string } }>;
-  audio?: { id: string; title: string; artist: string; tags?: string[]; coverUrl?: string; audioUrl: string; duration: number; waveform: number[]; genre?: string; moods?: string[]; suggestedStart?: number } | null;
+  audio?: { id: string; title: string; artist: string; tags?: string[]; coverUrl?: string; audioUrl: string; duration: number; waveform?: number[]; genre?: string; moods?: string[]; suggestedStart?: number } | null;
   audioId?: string | null; audioStart?: number; audioEnd?: number; audioDisplay?: "none" | "chip" | "sticker";
 }

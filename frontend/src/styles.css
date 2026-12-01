@@ -5145,3 +5145,28 @@ html.ijambo-route .page-footer, html.ijambo-route .pwa-install { display: none; 
 .ij-audio-featured-cover { position: relative; display: grid; place-items: center; flex: 0 0 64px; width: 64px; height: 64px; overflow: hidden; border-radius: 10px; color: #f5e9ed; background: rgba(0,0,0,.24); }
 .ij-audio-featured-cover img { width: 100%; height: 100%; object-fit: cover; }
 .ij-audio-featured-cover > span { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(0,0,0,.2); }
+
+/* Ijambo virtual feed window: spacer blocks preserve snap positions while only three post cards stay mounted. */
+.ij-feed-spacer { display: block; width: 100%; flex: 0 0 auto; overflow-anchor: none; pointer-events: none; }
+.ij-sound-hint { position: absolute; right: 0; top: calc(100% + 7px); padding: 5px 8px; border: 1px solid rgba(255,255,255,.12); border-radius: 999px; color: #fff; background: rgba(14,17,20,.94); font: 700 9px Manrope,sans-serif; white-space: nowrap; }
+
+/* Compact page indicators for the admin-curated music carousel. */
+.ij-audio-featured-dots { display: flex; justify-content: center; align-items: center; gap: 7px; padding: 0 0 7px; }
+.ij-audio-featured-dots button { width: 6px; height: 6px; padding: 0; border: 0; border-radius: 50%; background: #5a5f65; transition: transform .16s ease, background .16s ease; }
+.ij-audio-featured-dots button.is-active { width: 8px; height: 8px; background: #2bc270; transform: scale(1.08); }
+.ij-audio-sheet-handle { touch-action: pan-y; cursor: grab; }
+
+/* Lightweight skeletons keep the first music-library paint stable while its data loads. */
+.ij-audio-skeleton-list { display: grid; gap: 11px; }
+.ij-audio-skeleton-row { display: flex; align-items: center; gap: 12px; min-height: 68px; }
+.ij-audio-skeleton-row > span { flex: 0 0 54px; width: 54px; height: 54px; border-radius: 11px; background: linear-gradient(100deg,#20242a 20%,#2b3037 42%,#20242a 64%); background-size: 220% 100%; animation: ij-audio-skeleton 1.4s ease-in-out infinite; }
+.ij-audio-skeleton-row > div { display: grid; flex: 1; gap: 9px; }
+.ij-audio-skeleton-row i { display: block; width: 68%; height: 9px; border-radius: 8px; background: #292e34; animation: ij-audio-skeleton 1.4s ease-in-out infinite; }
+.ij-audio-skeleton-row i:last-child { width: 42%; height: 7px; }
+@keyframes ij-audio-skeleton { to { background-position-x: -220%; } }
+@media (prefers-reduced-motion: reduce) { .ij-audio-skeleton-row > span,.ij-audio-skeleton-row i { animation: none; } }
+
+.ij-studio-snap-guide { position: absolute; z-index: 8; pointer-events: none; background: rgba(73,232,151,.78); box-shadow: 0 0 8px rgba(73,232,151,.28); }
+.ij-studio-snap-guide.is-vertical { top: 0; bottom: 0; left: 50%; width: 1px; }
+.ij-studio-snap-guide.is-horizontal { left: 0; right: 0; top: 50%; height: 1px; }
+.ij-layer-delete { position: absolute; z-index: 10; top: -33px; left: 50%; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgba(255,255,255,.3); border-radius: 50%; color: #fff; background: #551b33; cursor: pointer; transform: translateX(-50%); }

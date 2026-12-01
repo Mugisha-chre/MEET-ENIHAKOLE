@@ -10,6 +10,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: FFMPEG_PATH
+        value: /usr/bin/ffmpeg
+      - key: IJAMBO_MAX_AUDIO_CLIP_SECONDS
+        value: 30
       - key: APP_URL
         sync: false
       - key: FRONTEND_APP_URL

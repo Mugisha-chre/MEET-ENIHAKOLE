@@ -87,7 +87,7 @@ export function createApp(): Express {
   }));
   // LiveKit webhook signatures cover the raw body, so parse this content type before JSON.
   app.use(express.raw({ type: "application/webhook+json", limit: "2mb" }));
-  app.use(express.json({ limit: "12mb" }));
+  app.use(express.json({ limit: "16mb" }));
 
   // Supports both a long-running Node process and serverless Express deployments.
   // MongoDB connections are cached per warm process to avoid reconnecting on every request.

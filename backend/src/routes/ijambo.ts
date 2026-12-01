@@ -12,6 +12,7 @@ import { IJAMBO_BACKGROUNDS, DEFAULT_IJAMBO_BACKGROUND_ID } from "../../../front
 const router = Router();
 router.use(optionalAuth);
 const backgroundIds = new Set(IJAMBO_BACKGROUNDS.map((background) => background.id));
+const MAX_AUDIO_CLIP_SECONDS = Math.max(5, Math.min(60, Math.floor(Number(process.env.IJAMBO_MAX_AUDIO_CLIP_SECONDS) || 30)));
 // One-time, id-scoped migration removes the six examples inserted by the former empty-feed fallback.
 // Their legacy background definitions remain in the shared registry and are not touched.
 const retiredSeedPostIds = ["zaburi-23-1", "zaburi-119-105", "yohani-8-12", "zaburi-27-14", "matayo-11-28", "isaya-41-10"];
@@ -85,7 +86,7 @@ function postJson(post: any, likeCount: number, likedByMe: boolean, audio: any =
     id: String(post._id), creatorId: String(post.creator), creatorName: post.creatorName,
     backgroundId: backgroundIds.has(post.backgroundId) ? post.backgroundId : DEFAULT_IJAMBO_BACKGROUND_ID,
     layers: post.layers || [], text: post.text, reference: post.reference || "", caption: post.caption || "", tags: post.tags || [],
-    audio: audio ? { id: String(audio._id), title: audio.title, artist: audio.artist, tags: audio.tags || [], genre: audio.genre || "", moods: audio.moods || [], suggestedStart: audio.suggestedStart || 0, coverUrl: audio.coverUrl || "", audioUrl: audio.audioUrl, duration: audio.duration, waveform: audio.waveform || [] } : null,
+    audio: audio ? { id: String(audio._id), title: audio.title, artist: audio.artist, tags: audio.tags || [], genre: audio.genre || "", moods: audio.moods || [], suggestedStart: audio.suggestedStart || 0, coverUrl: audio.coverUrl || "", audioUrl: audio.audioUrl, duration: audio.duration } : null,
     audioId: post.audioId ? String(post.audioId) : null, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || 0, audioDisplay: post.audioDisplay || "chip",
     likes: likeCount, likedByMe, publishedAt: post.publishedAt || post.createdAt, updatedAt: post.updatedAt || post.publishedAt || post.createdAt,
   };
@@ -108,7 +109,7 @@ router.get("/", async (req, res) => {
     const userId = req.auth && !req.auth.isGuest ? req.auth.userId : undefined;
     const [{ counts, liked }] = await Promise.all([countsFor(posts, userId)]);
     const audioIds = posts.map((post: any) => post.audioId).filter(Boolean);
-    const audioRows = audioIds.length ? await IjamboAudio.find({ _id: { $in: audioIds } }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : [];
+    const audioRows = audioIds.length ? await IjamboAudio.find({ _id: { $in: audioIds } }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration").lean() : [];
     const audioMap = new Map(audioRows.map((audio: any) => [String(audio._id), audio]));
     return res.json({ posts: posts.map((post: any) => postJson(post, counts.get(String(post._id)) || 0, liked.has(String(post._id)), post.audioId ? audioMap.get(String(post.audioId)) : null)), pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
   } catch (error) {
@@ -125,7 +126,7 @@ router.get("/:id/share-data", async (req, res) => {
   if (!post) return res.status(404).json({ error: "Post not found." });
   const [likeCount, audio] = await Promise.all([
     IjamboLike.countDocuments({ post: post._id }),
-    post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : null,
+    post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration").lean() : null,
   ]);
   return res.json({ post: postJson(post, likeCount, false, audio) });
 });
@@ -140,7 +141,7 @@ router.get("/:id", async (req, res) => {
     const [likeCount, liked, audio] = await Promise.all([
       IjamboLike.countDocuments({ post: post._id }),
       userId ? IjamboLike.exists({ post: post._id, user: userId }) : null,
-      post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : null,
+      post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration").lean() : null,
     ]);
     return res.json({ post: postJson(post, likeCount, Boolean(liked), audio) });
   } catch { return res.status(503).json({ error: "This post could not be loaded." }); }
@@ -161,12 +162,14 @@ router.post("/", createLimiter, requireRegisteredAuth, requireCreator, async (re
       if (!audio) return res.status(400).json({ error: "The selected audio track is no longer available." });
       const start = input.audioStart ?? Math.min(audio.duration, audio.suggestedStart || 0);
       const end = input.audioEnd ?? Math.min(audio.duration, start + 15);
-      if (end <= start || end - start < 5 || end - start > 30 || end > audio.duration) return res.status(400).json({ error: "Choose a valid audio clip between 5 and 30 seconds." });
+      if (end <= start || end - start < 5 || end - start > MAX_AUDIO_CLIP_SECONDS || end > audio.duration) return res.status(400).json({ error: `Choose a valid audio clip between 5 and ${MAX_AUDIO_CLIP_SECONDS} seconds.` });
     }
+    const defaultAudioStart = audio ? Math.min(Math.max(0, audio.duration - 5), audio.suggestedStart || 0) : 0;
+    const defaultAudioEnd = audio ? Math.min(audio.duration, defaultAudioStart + Math.min(15, MAX_AUDIO_CLIP_SECONDS)) : 0;
     const [post] = await IjamboPost.create([{
       _id: new mongoose.Types.ObjectId().toString(), creator: req.auth!.userId, creatorName: user.displayName, backgroundId, layers: input.layers,
       text: input.text, reference: input.reference, caption: input.caption, tags: input.tags,
-      audioId: audio?._id || null, audioStart: input.audioStart ?? (audio ? Math.min(audio.duration, audio.suggestedStart || 0) : 0), audioEnd: input.audioEnd ?? (audio ? Math.min(audio.duration, (audio.suggestedStart || 0) + 15) : 0), audioDisplay: input.audioDisplay || "chip",
+      audioId: audio?._id || null, audioStart: input.audioStart ?? defaultAudioStart, audioEnd: input.audioEnd ?? defaultAudioEnd, audioDisplay: input.audioDisplay || "chip",
     }]);
     if (!post) return res.status(500).json({ error: "The post could not be published." });
     if (audio) await IjamboAudio.updateOne({ _id: audio._id }, { $inc: { usageCount: 1 } });
@@ -199,8 +202,8 @@ router.patch("/:id", requireRegisteredAuth, requireCreator, async (req, res) => 
         });
         if (!audio) return res.status(400).json({ error: "The selected audio track is no longer available." });
         const start = input.audioStart ?? (sameTrack ? post.audioStart : 0);
-        const end = input.audioEnd ?? (sameTrack ? post.audioEnd : Math.min(audio.duration, 15));
-        if (end <= start || end - start < 5 || end - start > 30 || end > audio.duration) return res.status(400).json({ error: "Choose a valid audio clip between 5 and 30 seconds." });
+        const end = input.audioEnd ?? (sameTrack ? post.audioEnd : Math.min(audio.duration, Math.min(15, MAX_AUDIO_CLIP_SECONDS)));
+        if (end <= start || end - start < 5 || end - start > MAX_AUDIO_CLIP_SECONDS || end > audio.duration) return res.status(400).json({ error: `Choose a valid audio clip between 5 and ${MAX_AUDIO_CLIP_SECONDS} seconds.` });
         post.audioStart = start;
         post.audioEnd = end;
       } else {
@@ -212,7 +215,7 @@ router.patch("/:id", requireRegisteredAuth, requireCreator, async (req, res) => 
       const audio = await IjamboAudio.findById(post.audioId).select("duration").lean();
       if (!audio) return res.status(400).json({ error: "The selected audio track is no longer available." });
       const start = input.audioStart ?? post.audioStart; const end = input.audioEnd ?? post.audioEnd;
-      if (end <= start || end - start < 5 || end - start > 30 || end > audio.duration) return res.status(400).json({ error: "Choose a valid audio clip between 5 and 30 seconds." });
+      if (end <= start || end - start < 5 || end - start > MAX_AUDIO_CLIP_SECONDS || end > audio.duration) return res.status(400).json({ error: `Choose a valid audio clip between 5 and ${MAX_AUDIO_CLIP_SECONDS} seconds.` });
     }
     for (const field of ["backgroundId", "layers", "text", "reference", "caption", "tags", "audioStart", "audioEnd", "audioDisplay"] as const) {
       if (input[field] !== undefined) (post as any)[field] = input[field];
@@ -225,7 +228,7 @@ router.patch("/:id", requireRegisteredAuth, requireCreator, async (req, res) => 
       if (previousAudioId) await IjamboAudio.updateOne({ _id: previousAudioId, usageCount: { $gt: 0 } }, { $inc: { usageCount: -1 } });
       if (nextAudioId) await IjamboAudio.updateOne({ _id: nextAudioId }, { $inc: { usageCount: 1 } });
     }
-    const [likeCount, liked, audio] = await Promise.all([IjamboLike.countDocuments({ post: post._id }), IjamboLike.exists({ post: post._id, user: req.auth!.userId }), post.audioId ? IjamboAudio.findById(post.audioId).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : null]);
+    const [likeCount, liked, audio] = await Promise.all([IjamboLike.countDocuments({ post: post._id }), IjamboLike.exists({ post: post._id, user: req.auth!.userId }), post.audioId ? IjamboAudio.findById(post.audioId).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration").lean() : null]);
     return res.json({ post: postJson(post.toObject(), likeCount, Boolean(liked), audio) });
   } catch (error) {
     console.error("[ijambo/update] failed", error instanceof Error ? error.message : "unknown");

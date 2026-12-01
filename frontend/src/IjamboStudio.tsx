@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Copy, Image as ImageIcon, Music2, Pause, Play, Redo2, Save, Search, Star, Trash2, Type, Undo2, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, ChevronDown, Copy, Image as ImageIcon, Music2, Redo2, Save, Trash2, Type, Undo2, X } from "lucide-react";
 import { api, getRegisteredAuthToken } from "./api";
 import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
 import { IJAMBO_BACKGROUNDS, type IjamboBackgroundCategory, resolveIjamboBackground } from "../shared/ijamboBackgrounds";
 import type { IjamboPost } from "./ijamboPosts";
 import { ijamboAudioEngine } from "./ijamboAudioEngine";
+import type { IjamboAudioTrack as AudioTrack, IjamboEditorDraft as EditorDraft, IjamboLayer as Layer } from "./ijamboStudioTypes";
 
-type Layer = NonNullable<IjamboPost["layers"]>[number];
-type AudioTrack = { id: string; title: string; artist: string; tags: string[]; genre?: string; moods?: string[]; suggestedStart?: number; isFeatured?: boolean; isStarred?: boolean; coverUrl?: string; audioUrl: string; duration: number; waveform: number[]; usageCount?: number };
-type EditorDraft = { backgroundId: string; layers: Layer[]; text: string; reference: string; caption: string; tags: string[]; audio: AudioTrack | null; audioStart: number; audioEnd: number; audioDisplay: "none" | "chip" | "sticker" };
+const IjamboAudioPicker = lazy(() => import("./IjamboAudioPicker"));
+const IjamboAudioTrimmer = lazy(() => import("./IjamboAudioTrimmer"));
 const DRAFT_KEY = "ijambo-studio-draft-v1";
+let audioInitialLibraryCache: Awaited<ReturnType<typeof api.ijamboAudioLibrary>> | null = null;
 const categories: IjamboBackgroundCategory[] = ["Existing", "Burgundy & Gold", "Dark & Elegant", "Soft Light", "Sunrise & Sunset", "Nature & Olive", "Ocean & Sky", "Pastel", "Bold & Vibrant", "Minimal", "Texture/Pattern"];
 const defaultDraft = (): EditorDraft => ({ backgroundId: "legacy-01", layers: [{ id: crypto.randomUUID(), text: "Ijambo ry’Imana", x: 50, y: 48, scale: 1, rotation: 0, style: { fontFamily: "Manrope", fontSize: 8.2, color: "#ffffff", align: "center", weight: "700" } }], text: "Ijambo ry’Imana", reference: "", caption: "", tags: [], audio: null, audioStart: 0, audioEnd: 15, audioDisplay: "chip" });
 function draftFromPost(post: IjamboPost): EditorDraft {
@@ -19,7 +20,6 @@ function draftFromPost(post: IjamboPost): EditorDraft {
   return { backgroundId: post.backgroundId || "legacy-01", layers: post.layers?.length ? clone(post.layers) : [fallbackLayer], text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip" };
 }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
-function formatTime(seconds: number) { const value = Math.max(0, Math.floor(seconds || 0)); return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`; }
 function likelyLowContrast(color: string, tone: "light" | "dark") {
   const match = color.match(/^#([0-9a-f]{6})$/i);
   if (!match) return true;
@@ -36,6 +36,7 @@ function readDraft(): EditorDraft { try { const parsed = JSON.parse(localStorage
 export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: () => void; onPublished: (post: IjamboPost) => void; initialPost?: IjamboPost | null }) {
   const [draft, setDraft] = useState<EditorDraft>(() => initialPost ? draftFromPost(initialPost) : readDraft());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [centerGuides, setCenterGuides] = useState({ vertical: false, horizontal: false });
   const [step, setStep] = useState<"edit" | "preview">("edit");
   const [showBackgrounds, setShowBackgrounds] = useState(false);
   const [toolSheet, setToolSheet] = useState<"text" | "details" | null>(null);
@@ -53,8 +54,11 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   const [audioGenres, setAudioGenres] = useState<string[]>([]);
   const [audioMoods, setAudioMoods] = useState<string[]>([]);
   const [featured, setFeatured] = useState<AudioTrack[]>([]);
+  const sheetPointerStart = useRef<number | null>(null);
+  const audioOpenSequence = useRef(0);
   const [audioPage, setAudioPage] = useState(1);
   const [audioTotalPages, setAudioTotalPages] = useState(1);
+  const [audioMaxClipSeconds, setAudioMaxClipSeconds] = useState(30);
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState("");
   const [previewTrack, setPreviewTrack] = useState<AudioTrack | null>(null);
@@ -73,7 +77,6 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   const dragRef = useRef<{ id: string; mode: "move" | "scale" | "rotate"; startX: number; startY: number; layerX: number; layerY: number; pinchDistance?: number; pinchAngle?: number; pinchScale?: number; pinchRotation?: number; centerX?: number; centerY?: number; startDistance?: number; startAngle?: number; initialScale?: number; initialRotation?: number } | null>(null);
   const selectedLayer = draft.layers.find((layer) => layer.id === selectedId) || null;
   const background = resolveIjamboBackground(draft.backgroundId);
-  const trimDuration = draft.audio ? Math.max(5, Math.min(30, draft.audioEnd - draft.audioStart || 15)) : 15;
   const visibleBackgrounds = useMemo(() => IJAMBO_BACKGROUNDS.filter((item) => item.category === backgroundCategory), [backgroundCategory]);
 
   const commit = useCallback((next: EditorDraft) => {
@@ -93,10 +96,23 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   useEffect(() => ijamboAudioEngine.subscribe((status) => { setAudioPlayhead(status.currentTime); setLooping(status.playing); }), []);
   useEffect(() => {
     if (!audioSheet) return;
-    let active = true; setAudioBusy(true); setAudioError("");
+    let active = true;
+    const isInitialQuery = !audioSearch && !audioGenre && !audioMood && !audioFavoritesOnly && audioPage === 1;
+    const applyLibrary = (result: Awaited<ReturnType<typeof api.ijamboAudioLibrary>>) => {
+      setTracks(result.tracks || []); setPopular(result.popular || []); setRecent(result.recent || []); setFeatured(result.featured || []);
+      setAudioGenres(result.genres || []); setAudioMoods(result.moods || []); setAudioTotalPages(result.pagination?.totalPages || 1);
+      setAudioMaxClipSeconds(Math.max(5, Math.min(60, Number(result.limits?.maxClipSeconds) || 30)));
+    };
+    if (isInitialQuery && audioInitialLibraryCache) {
+      applyLibrary(audioInitialLibraryCache); setAudioBusy(false); setAudioError("");
+      return () => { active = false; };
+    }
+    setAudioBusy(true); setAudioError("");
     const timer = window.setTimeout(() => {
       void api.ijamboAudioLibrary(audioSearch, "", "popular", audioPage, { genre: audioGenre, mood: audioMood, favorites: audioFavoritesOnly }).then((result) => {
-        if (!active) return; setTracks(result.tracks || []); setPopular(result.popular || []); setRecent(result.recent || []); setFeatured(result.featured || []); setAudioGenres(result.genres || []); setAudioMoods(result.moods || []); setAudioTotalPages(result.pagination?.totalPages || 1);
+        if (!active) return;
+        applyLibrary(result);
+        if (isInitialQuery) audioInitialLibraryCache = result;
       }).catch((cause) => { if (active) setAudioError(cause instanceof Error ? cause.message : "The music library could not load."); }).finally(() => { if (active) setAudioBusy(false); });
     }, audioSearch ? 280 : 0);
     return () => { active = false; window.clearTimeout(timer); };
@@ -160,10 +176,12 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
       }
       const rect = stageRef.current?.getBoundingClientRect(); if (!rect) return;
       const x = drag.layerX + ((point.x - drag.startX) / rect.width) * 100; const y = drag.layerY + ((point.y - drag.startY) / rect.height) * 100;
-      setDraft((current) => ({ ...current, layers: current.layers.map((item) => item.id === drag.id ? { ...item, x: Math.max(3, Math.min(97, Math.abs(x - 50) < 2.5 ? 50 : x)), y: Math.max(5, Math.min(95, Math.abs(y - 50) < 2.5 ? 50 : y)) } : item) }));
+      const vertical = Math.abs(x - 50) < 2.5; const horizontal = Math.abs(y - 50) < 2.5;
+      setCenterGuides((current) => current.vertical === vertical && current.horizontal === horizontal ? current : { vertical, horizontal });
+      setDraft((current) => ({ ...current, layers: current.layers.map((item) => item.id === drag.id ? { ...item, x: Math.max(3, Math.min(97, vertical ? 50 : x)), y: Math.max(5, Math.min(95, horizontal ? 50 : y)) } : item) }));
     });
   };
-  const onStagePointerEnd = (event: React.PointerEvent) => { pointers.current.delete(event.pointerId); if (pointers.current.size < 2 && dragRef.current) { dragRef.current = null; latestPointer.current = null; if (moveFrame.current !== null) { cancelAnimationFrame(moveFrame.current); moveFrame.current = null; } setHistoryVersion((value) => value + 1); } };
+  const onStagePointerEnd = (event: React.PointerEvent) => { pointers.current.delete(event.pointerId); setCenterGuides({ vertical: false, horizontal: false }); if (pointers.current.size < 2 && dragRef.current) { dragRef.current = null; latestPointer.current = null; if (moveFrame.current !== null) { cancelAnimationFrame(moveFrame.current); moveFrame.current = null; } setHistoryVersion((value) => value + 1); } };
 
   async function loadAudioPreview(track: AudioTrack, start: number, end: number) {
     setAudioPlayhead(start);
@@ -174,7 +192,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   const selectTrack = (track: AudioTrack) => {
     ijamboAudioEngine.pause();
     const start = Math.min(track.duration, Math.max(0, Number(track.suggestedStart) || 0));
-    const clip = Math.min(15, track.duration - start);
+    const clip = Math.min(15, audioMaxClipSeconds, track.duration - start);
     setAudioPlayhead(start);
     setDraft((current) => ({ ...current, audio: track, audioStart: start, audioEnd: start + clip }));
     setPreviewTrack(track); setTrimStep(true);
@@ -186,7 +204,31 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
     const start = track.suggestedStart || 0;
     void loadAudioPreview(track, start, Math.min(track.duration, start + 15));
   };
-  const closeAudioSheet = () => { ijamboAudioEngine.stop(true); setPreviewTrack(null); setAudioSheet(false); setTrimStep(false); };
+  const closeAudioSheet = () => { audioOpenSequence.current += 1; ijamboAudioEngine.stop(true); setPreviewTrack(null); setAudioSheet(false); setTrimStep(false); };
+  const openTrimForTrack = async (track: AudioTrack, start?: number, end?: number) => {
+    const sequence = ++audioOpenSequence.current;
+    setAudioSheet(true); setTrimStep(true); setPreviewTrack(track); setAudioError("");
+    let selectedTrack = track;
+    let maxClipSeconds = audioMaxClipSeconds;
+    if (!track.waveform?.length) {
+      try {
+        const result = await api.ijamboAudioTrack(track.id);
+        if (sequence !== audioOpenSequence.current) return;
+        maxClipSeconds = Math.max(5, Math.min(60, Number(result.limits?.maxClipSeconds) || 30));
+        setAudioMaxClipSeconds(maxClipSeconds);
+        selectedTrack = result.track as AudioTrack;
+        setDraft((current) => ({ ...current, audio: selectedTrack }));
+      } catch (cause) {
+        if (sequence === audioOpenSequence.current) setAudioError(cause instanceof Error ? cause.message : "The track waveform could not be loaded.");
+      }
+    }
+    if (sequence !== audioOpenSequence.current) return;
+    const requestedStart = start ?? selectedTrack.suggestedStart ?? 0;
+    const clipStart = Math.max(0, Math.min(selectedTrack.duration - 5, requestedStart));
+    const clipEnd = Math.min(selectedTrack.duration, clipStart + maxClipSeconds, end !== undefined && end > clipStart ? end : clipStart + Math.min(15, selectedTrack.duration - clipStart));
+    setDraft((current) => ({ ...current, audio: selectedTrack, audioStart: clipStart, audioEnd: clipEnd }));
+    void loadAudioPreview(selectedTrack, clipStart, clipEnd);
+  };
   const toggleFavorite = async (track: AudioTrack) => {
     if (!getRegisteredAuthToken()) { window.dispatchEvent(new CustomEvent("meet-open-auth")); return; }
     const next = !track.isStarred;
@@ -227,11 +269,14 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
     return () => window.removeEventListener("popstate", onPopState);
   }, [audioSheet, showBackgrounds, toolSheet]);
 
-  const changeTrimDuration = (value: number) => {
-    if (!draft.audio) return;
-    const length = Math.min(value, draft.audio.duration);
-    const start = Math.max(0, Math.min(draft.audioStart, draft.audio.duration - length));
-    setDraft((current) => ({ ...current, audioStart: start, audioEnd: start + length }));
+  const changeTrimDuration = (value: number): [number, number] | null => {
+    if (!draft.audio) return null;
+    const length = Math.min(value, audioMaxClipSeconds, draft.audio.duration);
+    const centre = (draft.audioStart + draft.audioEnd) / 2;
+    const start = Math.max(0, Math.min(draft.audio.duration - length, centre - length / 2));
+    const end = start + length;
+    setDraft((current) => ({ ...current, audioStart: start, audioEnd: end }));
+    return [start, end];
   };
   const openMusic = () => { setToolSheet(null); setShowBackgrounds(false); setTrimStep(false); setAudioSheet(true); };
 
@@ -249,12 +294,13 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
         <div className="ij-studio-canvas-wrap">
           <div ref={stageRef} className={`ij-studio-canvas ij-theme-${background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, string>)[background.id] : "custom"}`} style={{ background: background.definition.background }} onPointerMove={onStagePointerMove} onPointerUp={onStagePointerEnd} onPointerCancel={onStagePointerEnd}>
             <IjamboBackgroundArt backgroundId={draft.backgroundId}/>
+            {centerGuides.vertical && <span className="ij-studio-snap-guide is-vertical" aria-hidden="true"/>}{centerGuides.horizontal && <span className="ij-studio-snap-guide is-horizontal" aria-hidden="true"/>}
             {draft.layers.map((layer) => <div key={layer.id} className={`ij-studio-layer ${selectedId === layer.id ? "is-selected" : ""}`} style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align }} onPointerDown={(event) => onLayerPointerDown(event, layer)} onClick={() => { setSelectedId(layer.id); setToolSheet("text"); }} onDoubleClick={() => { setSelectedId(layer.id); setToolSheet("text"); }} role="button" tabIndex={0} aria-label={`Edit text: ${layer.text}`}>
               {layer.text || "Tap Aa to add text"}
-              {selectedId === layer.id && <><span className="ij-layer-anchor ij-layer-scale" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "scale")}/><span className="ij-layer-anchor ij-layer-rotate" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "rotate")}/></>}
+              {selectedId === layer.id && <><span className="ij-layer-anchor ij-layer-scale" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "scale")}/><span className="ij-layer-anchor ij-layer-rotate" onPointerDown={(event) => onTransformHandlePointerDown(event, layer, "rotate")}/><span className="ij-layer-delete" role="button" tabIndex={0} aria-label="Delete text layer" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); deleteLayer(); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); deleteLayer(); } }}><Trash2 size={14}/></span></>}
             </div>)}
             {draft.reference && <span className="ij-studio-reference">{draft.reference}</span>}
-            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`} onClick={() => { setAudioSheet(true); setTrimStep(true); setPreviewTrack(draft.audio); void loadAudioPreview(draft.audio!, draft.audioStart, draft.audioEnd); }}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
+            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`} onClick={() => { void openTrimForTrack(draft.audio!, draft.audioStart, draft.audioEnd); }}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
             {step === "preview" && <div className="ij-studio-preview-overlay"><b>Preview</b><span>This is how your post will appear in Ijambo.</span></div>}
           </div>
         </div>
@@ -281,84 +327,11 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
       {toolSheet === "details" && <div className="ij-details-fields"><label>Scripture reference<input value={draft.reference} onChange={(event) => setDraft((current) => ({ ...current, reference: event.target.value }))} maxLength={100} placeholder="e.g. 2 ABAKORINTO 5:14–15"/></label><label>Caption (optional)<textarea rows={2} value={draft.caption} onChange={(event) => setDraft((current) => ({ ...current, caption: event.target.value }))} maxLength={500} placeholder="Add a short caption"/></label><label>Tags<input value={draft.tags.join(", ")} onChange={(event) => setDraft((current) => ({ ...current, tags: event.target.value.split(",").map((tag) => tag.trim()).filter(Boolean).slice(0, 8) }))} placeholder="Amahoro, Kwizera"/></label></div>}
     </section></div>}
 
-    {audioSheet && <div className="ij-audio-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeAudioSheet(); }}><section className={`ij-audio-sheet ${trimStep ? "is-trim" : "is-picker"}`} role="dialog" aria-modal="true" aria-label={trimStep ? "Trim music" : "Music library"}><div className="ij-audio-sheet-handle"/>
-      {!trimStep ? <><header><div><h2>Add music</h2><p>Choose a track from the curated library</p></div><button type="button" onClick={closeAudioSheet} aria-label="Close music picker"><X size={19}/></button></header>
-        <div className="ij-audio-search"><Search size={18}/><input value={audioSearch} onChange={(event) => { setAudioSearch(event.target.value); setAudioPage(1); }} placeholder="Search songs, artists, moods"/><button type="button" onClick={() => setAudioSearch("")} aria-label="Clear search">×</button></div>
-        <div className="ij-audio-filter-tabs">{(["suggested", "mood", "genre", "starred"] as const).map((tab) => <button key={tab} type="button" className={audioTab === tab ? "is-active" : ""} onClick={() => { setAudioTab(tab); setAudioFavoritesOnly(tab === "starred"); setAudioMood(""); setAudioGenre(""); setAudioPage(1); }}>{tab[0]!.toUpperCase() + tab.slice(1)}</button>)}</div>
-        {audioTab === "mood" && <div className="ij-audio-chips">{audioMoods.map((item) => <button key={item} type="button" className={audioMood === item ? "is-active" : ""} onClick={() => { setAudioMood(audioMood === item ? "" : item); setAudioPage(1); }}>{item}</button>)}</div>}
-        {audioTab === "genre" && <div className="ij-audio-chips">{audioGenres.map((item) => <button key={item} type="button" className={audioGenre === item ? "is-active" : ""} onClick={() => { setAudioGenre(audioGenre === item ? "" : item); setAudioPage(1); }}>{item}</button>)}</div>}
-        {audioError && <p className="ij-audio-error">{audioError}</p>}
-        {!audioSearch && audioTab === "suggested" && featured.length > 0 && <><h3>Featured</h3><div className="ij-audio-featured">{featured.map((track) => <article key={track.id} className="ij-audio-featured-card" onClick={() => toggleTrackPreview(track)}><div className="ij-audio-featured-cover">{track.coverUrl ? <img src={track.coverUrl} loading="lazy" alt=""/> : <Music2 size={22}/>}<span>{looping && previewTrack?.id === track.id ? <Pause size={16}/> : <Play size={16}/>}</span></div><div><b>{track.title}</b><span>{track.artist}</span></div><button type="button" aria-label={`Star ${track.title}`} onClick={(event) => { event.stopPropagation(); void toggleFavorite(track); }}><Star size={17} fill={track.isStarred ? "currentColor" : "none"}/></button><button type="button" aria-label={`Select ${track.title}`} onClick={(event) => { event.stopPropagation(); selectTrack(track); }}><ArrowRight size={18}/></button></article>)}</div></>}
-        {!audioSearch && audioTab === "suggested" && popular.length > 0 && <><h3>Suggested for you</h3><div className="ij-audio-track-list">{popular.map((track) => <AudioTrackRow key={track.id} track={track} isPlaying={looping && previewTrack?.id === track.id} onPreview={toggleTrackPreview} onSelect={selectTrack} onFavorite={toggleFavorite}/>)}</div><h3>Recently added</h3><div className="ij-audio-track-list">{recent.map((track) => <AudioTrackRow key={track.id} track={track} isPlaying={looping && previewTrack?.id === track.id} onPreview={toggleTrackPreview} onSelect={selectTrack} onFavorite={toggleFavorite}/>)}</div></>}
-        <h3>{audioTab === "starred" ? "Your starred tracks" : audioSearch || audioMood || audioGenre ? "Matches" : "All tracks"}</h3>
-        {audioBusy ? <p className="ij-audio-empty">Loading music library…</p> : tracks.length === 0 ? <p className="ij-audio-empty">{audioSearch || audioMood || audioGenre || audioFavoritesOnly ? "No tracks match your selection." : "No music has been added yet."}</p> : <div className="ij-audio-track-list">{tracks.map((track) => <AudioTrackRow key={track.id} track={track} isPlaying={looping && previewTrack?.id === track.id} onPreview={toggleTrackPreview} onSelect={selectTrack} onFavorite={toggleFavorite}/>)}</div>}
-        {audioTotalPages > 1 && <div className="ij-audio-pagination"><button type="button" disabled={audioPage <= 1} onClick={() => setAudioPage((value) => value - 1)}>Previous</button><span>{audioPage} / {audioTotalPages}</span><button type="button" disabled={audioPage >= audioTotalPages} onClick={() => setAudioPage((value) => value + 1)}>Next</button></div>}
-      </> : <div className="ij-audio-trim">
-        <header className="ij-trim-header"><button type="button" onClick={() => { ijamboAudioEngine.stop(true); setDraft((current) => ({ ...current, audio: null, audioStart: 0, audioEnd: 15 })); setAudioSheet(false); setTrimStep(false); }} aria-label="Remove music"><Trash2 size={19}/></button><div>{draft.audio?.coverUrl ? <img src={draft.audio.coverUrl} alt=""/> : <span><Music2 size={18}/></span>}</div><button type="button" className="ij-trim-done" onClick={() => { ijamboAudioEngine.stop(true); setPreviewTrack(null); setAudioSheet(false); setTrimStep(false); }}>Done</button></header>
-        <div className="ij-trim-preview-canvas" style={{ background: background.definition.background }}><IjamboBackgroundArt backgroundId={draft.backgroundId}/>{draft.layers.slice(0, 4).map((layer) => <span key={layer.id} style={{ left: `${layer.x}%`, top: `${layer.y}%`, color: layer.style.color, fontFamily: layer.style.fontFamily, fontSize: `${Math.min(8, layer.style.fontSize)}cqw`, transform: `translate(-50%,-50%) scale(${layer.scale}) rotate(${layer.rotation}deg)` }}>{layer.text}</span>)}<b>Music only</b></div>
-        <div className="ij-trim-style-row"><button type="button" className={draft.audioDisplay === "none" ? "is-active" : ""} onClick={() => setDraft((current) => ({ ...current, audioDisplay: "none" }))}>Music only</button><button type="button" className={draft.audioDisplay === "chip" ? "is-active" : ""} onClick={() => setDraft((current) => ({ ...current, audioDisplay: "chip" }))}>Music chip</button><button type="button" className={draft.audioDisplay === "sticker" ? "is-active" : ""} onClick={() => setDraft((current) => ({ ...current, audioDisplay: "sticker" }))}>Title sticker</button></div>
-        <div className="ij-trim-track"><b>{draft.audio?.title}</b><span>{draft.audio?.artist} · {formatTime(draft.audio?.duration || 0)}</span></div>
-        <div className="ij-trim-progress"><span style={{ left: `${((draft.audioStart || 0) / Math.max(1, draft.audio?.duration || 1)) * 100}%`, width: `${((draft.audioEnd - draft.audioStart) / Math.max(1, draft.audio?.duration || 1)) * 100}%` }}/><i style={{ left: `${(audioPlayhead / Math.max(1, draft.audio?.duration || 1)) * 100}%` }}/></div>
-        <div className="ij-trim-playrow"><button type="button" onClick={() => draft.audio && (looping ? ijamboAudioEngine.pause() : void loadAudioPreview(draft.audio, draft.audioStart, draft.audioEnd))}>{looping ? <Pause size={18}/> : <Play size={18}/>}</button><span>{formatTime(audioPlayhead)}</span><label><select value={Math.round(trimDuration)} onChange={(event) => { changeTrimDuration(Number(event.target.value)); if (draft.audio) void loadAudioPreview(draft.audio, draft.audioStart, draft.audioStart + Number(event.target.value)); }}><option value={10}>10s</option><option value={15}>15s</option><option value={20}>20s</option><option value={30} disabled={(draft.audio?.duration || 0) < 30}>30s</option></select></label><span>{formatTime(draft.audio?.duration || 0)}</span></div>
-        {draft.audio && <WaveformStrip peaks={draft.audio.waveform || []} duration={draft.audio.duration} start={draft.audioStart} end={draft.audioEnd} playhead={audioPlayhead} onStartChange={(start, commitSelection) => { const length = draft.audioEnd - draft.audioStart; const safeStart = Math.max(0, Math.min(draft.audio!.duration - length, start)); setDraft((current) => ({ ...current, audioStart: safeStart, audioEnd: safeStart + length })); if (commitSelection) void loadAudioPreview(draft.audio!, safeStart, safeStart + length); }}/>} 
-        {audioError && <p className="ij-audio-error">{audioError}</p>}
-      </div>}
+    {audioSheet && <div className="ij-audio-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeAudioSheet(); }}><section className={`ij-audio-sheet ${trimStep ? "is-trim" : "is-picker"}`} role="dialog" aria-modal="true" aria-label={trimStep ? "Trim music" : "Music library"}><div className="ij-audio-sheet-handle" onPointerDown={(event) => { sheetPointerStart.current = event.clientY; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={(event) => { const start = sheetPointerStart.current; sheetPointerStart.current = null; if (start !== null && event.clientY - start > 72) closeAudioSheet(); }} onPointerCancel={() => { sheetPointerStart.current = null; }}/>
+      {trimStep ? <Suspense fallback={<div className="ij-studio-loading">Opening music trimmer…</div>}><IjamboAudioTrimmer draft={draft} backgroundCss={background.definition.background} maxClipSeconds={audioMaxClipSeconds} setDraft={setDraft} audioPlayhead={audioPlayhead} isPlaying={looping} audioError={audioError} onRemove={() => { audioOpenSequence.current += 1; ijamboAudioEngine.stop(true); setDraft((current) => ({ ...current, audio: null, audioStart: 0, audioEnd: 15 })); setAudioSheet(false); setTrimStep(false); }} onDone={() => { audioOpenSequence.current += 1; ijamboAudioEngine.stop(true); setPreviewTrack(null); setAudioSheet(false); setTrimStep(false); }} onTogglePlayback={() => draft.audio && (looping ? ijamboAudioEngine.pause() : void loadAudioPreview(draft.audio, draft.audioStart, draft.audioEnd))} onDurationChange={(value) => { const range = changeTrimDuration(value); if (draft.audio && range) void loadAudioPreview(draft.audio, range[0], range[1]); }} onSelectionChange={(start, commitSelection) => { if (!draft.audio) return; const length = draft.audioEnd - draft.audioStart; const safeStart = Math.max(0, Math.min(draft.audio.duration - length, start)); setDraft((current) => ({ ...current, audioStart: safeStart, audioEnd: safeStart + length })); if (commitSelection) void loadAudioPreview(draft.audio, safeStart, safeStart + length); }}/></Suspense> : <Suspense fallback={<div className="ij-audio-empty">Loading music library…</div>}><IjamboAudioPicker tracks={tracks} popular={popular} recent={recent} featured={featured} audioSearch={audioSearch} setAudioSearch={setAudioSearch} setAudioPage={setAudioPage} audioTab={audioTab} setAudioTab={(tab) => { if (tab === "starred" && !getRegisteredAuthToken()) { window.dispatchEvent(new CustomEvent("meet-open-auth")); return; } setAudioTab(tab); setAudioFavoritesOnly(tab === "starred"); setAudioMood(""); setAudioGenre(""); setAudioPage(1); }} audioMood={audioMood} setAudioMood={setAudioMood} audioGenre={audioGenre} setAudioGenre={setAudioGenre} audioFavoritesOnly={audioFavoritesOnly} audioMoods={audioMoods} audioGenres={audioGenres} audioBusy={audioBusy} audioError={audioError} audioTotalPages={audioTotalPages} audioPage={audioPage} playingTrackId={looping ? previewTrack?.id || null : null} onPreview={toggleTrackPreview} onSelect={selectTrack} onFavorite={(track) => { void toggleFavorite(track); }} onClose={closeAudioSheet}/></Suspense>}
     </section></div>}
     {step === "preview" && <div className="ij-preview-publish-panel"><div><b>Ready to publish?</b><span>{background.name} · {draft.layers.length} text layer(s) · {draft.audio ? draft.audio.title : "No music"}</span></div>{publishError && <p className="ij-audio-error">{publishError}</p>}<button type="button" onClick={() => void publish()} disabled={publishBusy}>{publishBusy ? "Publishing…" : initialPost ? "Save changes" : "Publish Ijambo"}</button><button type="button" onClick={() => setStep("edit")}>Back to editor</button></div>}
   </div>;
 
-}
-
-function AudioTrackRow({ track, isPlaying, onPreview, onSelect, onFavorite }: { track: AudioTrack; isPlaying: boolean; onPreview: (track: AudioTrack) => void; onSelect: (track: AudioTrack) => void; onFavorite: (track: AudioTrack) => void }) {
-  return <article className="ij-audio-track-row" onClick={() => onPreview(track)} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") onPreview(track); }}>
-    {track.coverUrl ? <img src={track.coverUrl} loading="lazy" alt=""/> : <span className="ij-audio-cover"><Music2 size={18}/></span>}
-    <div><b>{track.title}</b><span>{track.artist || "ENIHAKOLE music library"} · {formatTime(track.duration)}</span><small>{[track.genre, ...(track.moods || track.tags || [])].filter(Boolean).join(" · ")}</small></div>
-    <button type="button" className="ij-audio-preview" onClick={(event) => { event.stopPropagation(); onPreview(track); }} aria-label={`${isPlaying ? "Pause" : "Play"} ${track.title}`}>{isPlaying ? <Pause size={16}/> : <Play size={16}/>}</button>
-    <button type="button" className="ij-audio-star" onClick={(event) => { event.stopPropagation(); onFavorite(track); }} aria-label={`${track.isStarred ? "Unstar" : "Star"} ${track.title}`}><Star size={17} fill={track.isStarred ? "currentColor" : "none"}/></button>
-    <button type="button" className="ij-audio-select" disabled={track.duration < 5} onClick={(event) => { event.stopPropagation(); onSelect(track); }} title={track.duration < 5 ? "Tracks must be at least 5 seconds long" : "Select track"}><ArrowRight size={17}/></button>
-  </article>;
-}
-
-function WaveformStrip({ peaks, duration, start, end, playhead, onStartChange }: { peaks: number[]; duration: number; start: number; end: number; playhead: number; onStartChange: (start: number, commitSelection?: boolean) => void }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const pointerRef = useRef<{ x: number; start: number } | null>(null);
-  const pendingRef = useRef<number | null>(null);
-  useEffect(() => {
-    const canvas = canvasRef.current; if (!canvas) return;
-    const width = Math.max(120, duration * 4); const height = 76; const ratio = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.ceil(width * ratio); canvas.height = height * ratio; canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
-    const context = canvas.getContext("2d"); if (!context) return;
-    context.scale(ratio, ratio); context.clearRect(0, 0, width, height);
-    const values = peaks.length ? peaks : Array.from({ length: 180 }, () => 0);
-    const step = width / values.length;
-    values.forEach((peak, index) => {
-      const barHeight = Math.max(4, Math.min(height - 8, Math.max(0, peak) * 64));
-      context.fillStyle = "rgba(224,216,220,.48)";
-      context.beginPath(); context.roundRect(index * step + .5, (height - barHeight) / 2, Math.max(1, step - 2), barHeight, 2); context.fill();
-    });
-  }, [peaks, duration]);
-  const pixelsPerSecond = Math.max(120, duration * 4) / Math.max(.1, duration);
-  const clipWidth = Math.max(30, (end - start) * pixelsPerSecond);
-  const left = -(start * pixelsPerSecond) - clipWidth / 2;
-  const progress = Math.max(0, Math.min(1, (playhead - start) / Math.max(.1, end - start)));
-  const onMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointerRef.current) return;
-    const delta = event.clientX - pointerRef.current.x;
-    const initialStart = pointerRef.current.start;
-    if (pendingRef.current !== null) cancelAnimationFrame(pendingRef.current);
-    pendingRef.current = requestAnimationFrame(() => { onStartChange(initialStart - delta / pixelsPerSecond, false); pendingRef.current = null; });
-  };
-  const finishDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointerRef.current) return;
-    const delta = event.clientX - pointerRef.current.x;
-    const initialStart = pointerRef.current.start;
-    if (pendingRef.current !== null) { cancelAnimationFrame(pendingRef.current); pendingRef.current = null; }
-    onStartChange(initialStart - delta / pixelsPerSecond, true);
-    pointerRef.current = null;
-  };
-  useEffect(() => () => { if (pendingRef.current !== null) cancelAnimationFrame(pendingRef.current); }, []);
-  return <div className="ij-waveform-scroll" onPointerDown={(event) => { pointerRef.current = { x: event.clientX, start }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={onMove} onPointerUp={finishDrag} onPointerCancel={finishDrag} aria-label="Drag the waveform to choose the clip start">
-    <canvas ref={canvasRef} style={{ transform: `translateX(${left}px)` }}/><span className="ij-waveform-selection" style={{ width: `${clipWidth}px` }}><i style={{ width: `${progress * 100}%` }}/></span>
-  </div>;
 }
 

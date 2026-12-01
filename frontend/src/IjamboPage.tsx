@@ -50,6 +50,7 @@ function SoundButton({ wanted, playing, blocked, onToggle }: { wanted: boolean; 
     <button type="button" className={`ij-sound ${playing ? "ij-sound-on" : ""} ${!wanted ? "ij-sound-off" : ""}`} onClick={onToggle} aria-pressed={wanted} aria-label={blocked ? "Tap to start Ijambo music" : wanted ? "Mute Ijambo music" : "Tap to unmute Ijambo music"} title={blocked ? "Tap to enable music" : wanted ? "Music on" : "Music muted"}>
       <span className="ij-eq" aria-hidden="true"><i/><i/><i/><i/></span>
       {(!wanted || blocked) && <span className="ij-sound-slash" aria-hidden="true"/>}
+      {blocked && <span className="ij-sound-hint">Tap for sound</span>}
     </button>
   );
 }
@@ -109,6 +110,8 @@ function IjamboPageInner() {
     return pathId || hashId || remembered;
   });
   const [active, setActive] = useState(0);
+  const [feedHeight, setFeedHeight] = useState(() => typeof window !== "undefined" ? window.innerHeight : 720);
+  const audioGestureUnlocked = useRef(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [canCreate, setCanCreate] = useState(false);
   const [currentUserId, setCurrentUserId] = useState("");
@@ -125,6 +128,15 @@ function IjamboPageInner() {
   const [soundWanted, setSoundWanted] = useState(() => { try { return localStorage.getItem(MUTED_KEY) !== "on"; } catch { return true; } });
   const soundStatus = usePostClipAudio(activePostTrack, activePost?.audioStart, activePost?.audioEnd, soundWanted && !studioOpen && !editingPost);
   const sound = { wanted: soundWanted, playing: soundStatus.playing, blocked: soundStatus.blocked };
+  const unlockAudioFromGesture = useCallback(() => {
+    if (!soundWanted || audioGestureUnlocked.current || !activePostTrack?.audioUrl) return;
+    audioGestureUnlocked.current = true;
+    void ijamboAudioEngine.unlock().then((ok) => {
+      if (ok && soundWanted && activePostTrack?.audioUrl) {
+        void ijamboAudioEngine.play(activePostTrack.audioUrl, activePost?.audioStart, activePost?.audioEnd, { loop: true });
+      } else if (!ok) audioGestureUnlocked.current = false;
+    });
+  }, [soundWanted, activePostTrack?.audioUrl, activePost?.audioStart, activePost?.audioEnd]);
   const toggleSound = useCallback(() => {
     if (soundWanted && soundStatus.blocked) {
       void ijamboAudioEngine.unlock().then(() => {
@@ -202,6 +214,50 @@ function IjamboPageInner() {
 
   const activeBackgroundId = posts[active]?.backgroundId || LEGACY_BACKGROUND_BY_THEME[posts[active]?.theme || "burgundy"] || "legacy-01";
   const activeBackground = resolveIjamboBackground(activeBackgroundId);
+  // Keep the hydrated browser document aligned with the post-specific crawler HTML.
+  useEffect(() => {
+    const post = activePost;
+    if (!post) return;
+    const title = `${post.reference || "Ijambo"} · MEET ENIHAKOLE`;
+    const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
+    const description = `${post.caption || post.text || "A message from MEET ENIHAKOLE"}${music}`.slice(0, 240);
+    const url = `${window.location.origin}/ijambo/${encodeURIComponent(post.id)}`;
+    const updated = post.updatedAt ? new Date(post.updatedAt).getTime() : 1;
+    const image = `${window.location.origin}/api/ijambo-image/${encodeURIComponent(post.id)}?v=${Number.isFinite(updated) && updated > 0 ? updated : 1}`;
+    const ensureMeta = (selector: string, attribute: "name" | "property", key: string) => {
+      let item = document.head.querySelector<HTMLMetaElement>(selector);
+      if (!item) { item = document.createElement("meta"); item.setAttribute(attribute, key); document.head.appendChild(item); }
+      return item;
+    };
+    const entries: Array<[string, "name" | "property", string, string]> = [
+      ['meta[name="description"]', "name", "description", description],
+      ['meta[property="og:type"]', "property", "og:type", "article"],
+      ['meta[property="og:title"]', "property", "og:title", title],
+      ['meta[property="og:description"]', "property", "og:description", description],
+      ['meta[property="og:url"]', "property", "og:url", url],
+      ['meta[property="og:image"]', "property", "og:image", image],
+      ['meta[property="og:image:width"]', "property", "og:image:width", "1080"],
+      ['meta[property="og:image:height"]', "property", "og:image:height", "1350"],
+      ['meta[name="twitter:card"]', "name", "twitter:card", "summary_large_image"],
+      ['meta[name="twitter:title"]', "name", "twitter:title", title],
+      ['meta[name="twitter:description"]', "name", "twitter:description", description],
+      ['meta[name="twitter:image"]', "name", "twitter:image", image],
+    ];
+    const priorTitle = document.title;
+    const prior = entries.map(([selector]) => [selector, document.head.querySelector<HTMLMetaElement>(selector)?.content ?? null] as const);
+    const canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    const priorCanonical = canonical?.href ?? null;
+    document.title = title;
+    entries.forEach(([selector, attribute, key, value]) => { ensureMeta(selector, attribute, key).content = value; });
+    const canonicalLink = canonical || document.createElement("link");
+    canonicalLink.rel = "canonical"; canonicalLink.href = url;
+    if (!canonical) document.head.appendChild(canonicalLink);
+    return () => {
+      document.title = priorTitle;
+      prior.forEach(([selector, value]) => { const item = document.head.querySelector<HTMLMetaElement>(selector); if (item && value === null) item.remove(); else if (item && value !== null) item.content = value; });
+      if (priorCanonical === null) canonicalLink.remove(); else canonicalLink.href = priorCanonical;
+    };
+  }, [activePost]);
   const barColor = BAR_COLORS[posts[active]?.theme ?? "end"] ?? (activeBackground.textTone === "dark" ? "#fbf7f3" : BAR_COLORS.burgundy);
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
@@ -220,6 +276,17 @@ function IjamboPageInner() {
     const root = document.documentElement;
     root.classList.add("ijambo-route");
     return () => root.classList.remove("ijambo-route");
+  }, []);
+
+  useEffect(() => {
+    const feed = feedRef.current;
+    if (!feed) return;
+    const measure = () => setFeedHeight(Math.max(1, feed.clientHeight));
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(feed);
+    window.addEventListener("resize", measure, { passive: true });
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
   }, []);
 
   const loadMore = useCallback(async () => {
@@ -247,7 +314,7 @@ function IjamboPageInner() {
     }, { root: feed, threshold: [0.2, 0.6] });
     feed.querySelectorAll("[data-index]").forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [posts.length, loadMore, feedHasMore]);
+  }, [posts.length, loadMore, feedHasMore, active]);
 
 
   useEffect(() => {
@@ -261,6 +328,14 @@ function IjamboPageInner() {
     const target = feedRef.current?.querySelector(`[data-post="${CSS.escape(initialTargetId)}"]`) as HTMLElement | null;
     if (target) { feedRef.current?.scrollTo({ top: target.offsetTop, behavior: "auto" }); setActive(Number(target.dataset.index) || 0); }
   }, [posts, feedLoaded, initialTargetId]);
+
+  useEffect(() => {
+    if (!feedLoaded || initialTargetId || !posts.length) return;
+    const target = feedRef.current?.querySelector(`[data-index="${active}"]`) as HTMLElement | null;
+    if (target && Math.abs((feedRef.current?.scrollTop || 0) - target.offsetTop) > 2) {
+      feedRef.current?.scrollTo({ top: target.offsetTop, behavior: "auto" });
+    }
+  }, [feedLoaded, posts.length, active, initialTargetId]);
 
   useEffect(() => {
     if (!feedLoaded || posts.length === 0) return;
@@ -329,15 +404,22 @@ function IjamboPageInner() {
 
   const likedSet = useMemo(() => new Set(posts.filter((post) => post.likedByMe).map((post) => post.id)), [posts]);
   const savedSet = useMemo(() => new Set(saved), [saved]);
+  const renderStart = Math.max(0, active - 1);
+  const renderEnd = Math.min(posts.length, active + 2);
+  const topSpacerHeight = renderStart * feedHeight;
+  const bottomSpacerHeight = Math.max(0, posts.length - renderEnd) * feedHeight;
   const style = { "--ij-count": posts.length } as CSSProperties;
 
   return (
     <section className={`ij-page ${ready ? "ij-ready" : ""}`} aria-label="Ijambo — Word of God" style={style}>
       <div className="ij-stage">
-        <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }}>
-          {posts.map((post, index) => (
-            <PostCard key={post.id} post={post} index={index} near={Math.abs(index - active) <= 1} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} manageable={Boolean(isAdmin || (currentUserId && post.creatorId === currentUserId))} onLike={toggleLike} onSave={toggleSave} onShare={share} onEdit={editPost} onDelete={deletePost}/>
-          ))}
+        <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }} onPointerDownCapture={unlockAudioFromGesture}>
+          {topSpacerHeight > 0 && <div className="ij-feed-spacer" aria-hidden="true" style={{ height: topSpacerHeight }}/>}
+          {posts.slice(renderStart, renderEnd).map((post, localIndex) => {
+            const index = renderStart + localIndex;
+            return <PostCard key={post.id} post={post} index={index} near={true} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} manageable={Boolean(isAdmin || (currentUserId && post.creatorId === currentUserId))} onLike={toggleLike} onSave={toggleSave} onShare={share} onEdit={editPost} onDelete={deletePost}/>;
+          })}
+          {bottomSpacerHeight > 0 && <div className="ij-feed-spacer" aria-hidden="true" style={{ height: bottomSpacerHeight }}/>}
           {posts.length > 0 && <article className="ij-card ij-theme-end" data-index={posts.length} data-load-more="true">
             <div className="ij-body ij-end">
               <p className="ij-quote ij-q-lg">{feedHasMore ? "More words are waiting." : "You have reached the end."}</p>
