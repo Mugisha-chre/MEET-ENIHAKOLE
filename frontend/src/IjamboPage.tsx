@@ -6,6 +6,9 @@ const LIKES_KEY = "ijambo-likes";
 const SAVES_KEY = "ijambo-saves";
 const SOUND_KEY = "ijambo-sound";
 
+// Phone status-bar colour for each card style (the colour at the very top of that card), so the bar blends into the card and changes as you swipe.
+const BAR_COLORS: Record<string, string> = { burgundy: "#912647", cream: "#fbf7f3", sunrise: "#1c1933", midnight: "#1d1a4b", royal: "#17236b", end: "#280e1a" };
+
 function readList(key: string): string[] {
   try { const raw = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(raw) ? raw.filter((v) => typeof v === "string") : []; } catch { return []; }
 }
@@ -133,19 +136,24 @@ function CardArt({ theme }: { theme: IjamboPost["theme"] }) {
   return <div className="ij-art ij-art-glow" aria-hidden="true"><i className="ij-ring ij-ring-a"/><i className="ij-ring ij-ring-b"/><span className="ij-bigquote">“</span></div>;
 }
 
-interface PostCardProps { post: IjamboPost; index: number; liked: boolean; saved: boolean; first: boolean; onLike: (id: string, force?: boolean) => void; onSave: (id: string) => void; onShare: (post: IjamboPost) => void; }
+interface PostCardProps { post: IjamboPost; index: number; near: boolean; liked: boolean; saved: boolean; first: boolean; onLike: (id: string, force?: boolean) => void; onSave: (id: string) => void; onShare: (post: IjamboPost) => void; }
 
-const PostCard = memo(function PostCard({ post, index, liked, saved, first, onLike, onSave, onShare }: PostCardProps) {
-  const [burst, setBurst] = useState(0);
+const PostCard = memo(function PostCard({ post, index, near, liked, saved, first, onLike, onSave, onShare }: PostCardProps) {
+  const [burst, setBurst] = useState<{ n: number; x: number; y: number } | null>(null);
   const lastTap = useRef(0);
   const sizeClass = post.text.length <= 48 ? "ij-q-xl" : post.text.length <= 80 ? "ij-q-lg" : "ij-q-md";
   const handleTap = (event: React.MouseEvent) => {
     if ((event.target as HTMLElement).closest("button")) return;
     const now = Date.now();
-    if (now - lastTap.current < 320) { onLike(post.id, true); setBurst((n) => n + 1); lastTap.current = 0; } else lastTap.current = now;
+    if (now - lastTap.current < 320) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      onLike(post.id, true); setBurst((b) => ({ n: (b?.n ?? 0) + 1, x: event.clientX - rect.left, y: event.clientY - rect.top })); lastTap.current = 0;
+    } else lastTap.current = now;
   };
+  // Cards far from the screen stay as a plain themed background (same colours, nothing heavy to paint); the neighbours of the current card are fully built before you reach them.
+  if (!near) return <article className={`ij-card ij-theme-${post.theme}`} data-index={index} data-post={post.id} aria-hidden="true"/>;
   return (
-    <article className={`ij-card ij-theme-${post.theme}`} data-index={index} data-post={post.id} onClick={handleTap} aria-label={`${post.reference}: ${post.text}`}>
+    <article className={`ij-card ij-near ij-theme-${post.theme}`} data-index={index} data-post={post.id} onClick={handleTap} aria-label={`${post.reference}: ${post.text}`}>
       <CardArt theme={post.theme}/>
       <div className="ij-body">
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
@@ -161,7 +169,7 @@ const PostCard = memo(function PostCard({ post, index, liked, saved, first, onLi
         <div className="ij-tags">{post.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div>
       </div>
       {first && <div className="ij-swipe" aria-hidden="true"><span/>SWIPE UP</div>}
-      {burst > 0 && <span key={burst} className="ij-burst" aria-hidden="true"><Heart size={58} fill="currentColor"/></span>}
+      {burst && <span key={burst.n} className="ij-burst" style={{ left: burst.x, top: burst.y }} aria-hidden="true"><Heart size={58} fill="currentColor"/></span>}
     </article>
   );
 });
@@ -170,7 +178,11 @@ function IjamboPageInner() {
   const posts = IJAMBO_POSTS;
   const [liked, setLiked] = useState<string[]>(() => readList(LIKES_KEY));
   const [saved, setSaved] = useState<string[]>(() => readList(SAVES_KEY));
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(() => {
+    const id = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+    const found = id ? IJAMBO_POSTS.findIndex((post) => post.id === id) : -1;
+    return found >= 0 ? found : 0;
+  });
   const feedRef = useRef<HTMLDivElement | null>(null);
   const sound = useAmbientSound(posts[active]?.mood ?? 0);
   const [ready, setReady] = useState(false);
@@ -184,29 +196,18 @@ function IjamboPageInner() {
     return () => { alive = false; window.clearTimeout(timer); };
   }, []);
 
-  // Full screen on phones (hides the status bar). Browsers require a tap, so it switches on with the first touch; leaving the page exits it.
+  const barColor = BAR_COLORS[posts[active]?.theme ?? "end"] ?? BAR_COLORS.burgundy;
   useEffect(() => {
-    if (!window.matchMedia("(pointer: coarse)").matches) return;
-    type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
-    type FsEl = HTMLElement & { webkitRequestFullscreen?: () => void };
-    const doc = document as FsDoc; const el = document.documentElement as FsEl;
-    const isFs = () => Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
-    if (!(el.requestFullscreen || el.webkitRequestFullscreen)) return;
-    const events = ["pointerup", "touchend", "click"];
-    const detach = () => events.forEach((name) => document.removeEventListener(name, tryEnter));
-    function tryEnter() {
-      if (isFs()) { detach(); return; }
-      try {
-        const result = el.requestFullscreen ? el.requestFullscreen({ navigationUI: "hide" }) : (el.webkitRequestFullscreen?.(), undefined);
-        if (result) void result.then(detach, () => { /* not allowed on this gesture; try on the next tap */ });
-        else detach();
-      } catch { /* try again on the next tap */ }
-    }
-    events.forEach((name) => document.addEventListener(name, tryEnter, { passive: true }));
-    return () => {
-      detach();
-      try { if (doc.fullscreenElement) void doc.exitFullscreen(); else if (doc.webkitFullscreenElement) doc.webkitExitFullscreen?.(); } catch { /* already out */ }
-    };
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) return;
+    meta.content = barColor;
+    // The very first launch shows a splash that owns the bar colour for a few seconds; set ours again right after it.
+    const late = [5600, 7600].map((ms) => window.setTimeout(() => { meta.content = barColor; }, ms));
+    return () => late.forEach((t) => window.clearTimeout(t));
+  }, [barColor]);
+  useEffect(() => () => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = document.documentElement.dataset.theme === "dark" ? "#130d10" : "#fbf7f2";
   }, []);
 
   useEffect(() => {
@@ -265,9 +266,9 @@ function IjamboPageInner() {
   return (
     <section className={`ij-page ${ready ? "ij-ready" : ""}`} aria-label="Ijambo — Word of God" style={style}>
       <div className="ij-stage">
-        <div className="ij-feed" ref={feedRef} tabIndex={0}>
+        <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }}>
           {posts.map((post, index) => (
-            <PostCard key={post.id} post={post} index={index} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} onLike={toggleLike} onSave={toggleSave} onShare={share}/>
+            <PostCard key={post.id} post={post} index={index} near={Math.abs(index - active) <= 1} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} onLike={toggleLike} onSave={toggleSave} onShare={share}/>
           ))}
           <article className="ij-card ij-theme-end" data-index={posts.length}>
             <div className="ij-body ij-end">
