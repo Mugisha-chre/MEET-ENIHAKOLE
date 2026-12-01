@@ -1,6 +1,17 @@
 {
   "rewrites": [
     {
+      "source": "/ijambo/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|Messages|iMessage|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Pinterest|vkShare|Iframely|Signal|Viber|Embedly|Mastodon|redditbot|bot|crawler|spider|Googlebot|Bingbot).*"
+        }
+      ],
+      "destination": "/api/ijambo/:id"
+    },
+    {
       "source": "/share/:slug",
       "destination": "/api/share/:slug"
     },
@@ -10,7 +21,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*(WhatsApp|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Pinterest|vkShare|Iframely|Signal|Viber|Embedly|Mastodon|redditbot|Googlebot|Bingbot|Slack-ImgProxy|Google-InspectionTool|bot|crawler|spider).*"
+          "value": ".*(WhatsApp|Messages|iMessage|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Pinterest|vkShare|Iframely|Signal|Viber|Embedly|Mastodon|redditbot|Googlebot|Bingbot|Slack-ImgProxy|Google-InspectionTool|bot|crawler|spider).*"
         }
       ],
       "destination": "/api/share/:slug"
@@ -24,25 +35,37 @@
     {
       "source": "/version.json",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
       ]
     },
     {
       "source": "/",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
       ]
     },
     {
       "source": "/index.html",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
       ]
     },
     {
       "source": "/assets/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     },
     {

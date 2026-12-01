@@ -1,8 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Bookmark, Heart, Menu, Share2 } from "lucide-react";
+import { Bookmark, Heart, Menu, Pencil, Share2, Trash2 } from "lucide-react";
 import { IJAMBO_POSTS, type IjamboPost } from "./ijamboPosts";
+import { api, getRegisteredAuthToken } from "./api";
+import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
+import { IjamboStudio } from "./IjamboStudio";
+import { LEGACY_BACKGROUND_BY_THEME, resolveIjamboBackground } from "../shared/ijamboBackgrounds";
 
-const LIKES_KEY = "ijambo-likes";
 const SAVES_KEY = "ijambo-saves";
 const SOUND_KEY = "ijambo-sound";
 
@@ -15,6 +18,11 @@ function readList(key: string): string[] {
 function writeList(key: string, value: string[]) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ } }
 function compact(n: number) { return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "")}K` : String(n); }
 function toast(message: string) { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message } })); }
+function normalizeIjamboPost(item: any): IjamboPost {
+  const background = resolveIjamboBackground(item.backgroundId);
+  const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom";
+  return { ...item, theme, mood: 0, likes: Math.max(0, Number(item.likes) || 0), likedByMe: Boolean(item.likedByMe), audio: item.audio || null } as IjamboPost;
+}
 
 /* ───────── Background sound: a soft ambient pad generated on the device (no audio files to download). Each post has a "mood" that glides the chord. ───────── */
 const MOODS: number[][] = [
@@ -60,7 +68,7 @@ function createAmbientEngine(): AmbientEngine | null {
   };
 }
 
-function useAmbientSound(mood: number) {
+function useAmbientSound(mood: number, enabled = true) {
   const [wanted, setWanted] = useState(() => { try { return localStorage.getItem(SOUND_KEY) !== "off"; } catch { return true; } });
   const [playing, setPlaying] = useState(false);
   const engineRef = useRef<AmbientEngine | null>(null);
@@ -81,7 +89,7 @@ function useAmbientSound(mood: number) {
   }, [ensureEngine]);
 
   useEffect(() => {
-    if (!wanted) { engineRef.current?.stop(); setPlaying(false); return; }
+    if (!enabled || !wanted) { engineRef.current?.stop(); setPlaying(false); return; }
     let cancelled = false;
     let unlock: (() => void) | null = null;
     void tryStart().then((ok) => {
@@ -92,18 +100,18 @@ function useAmbientSound(mood: number) {
       ["pointerdown", "touchend", "keydown"].forEach((name) => document.addEventListener(name, unlock!, { passive: true }));
     });
     return () => { cancelled = true; if (unlock) ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!)); };
-  }, [wanted, tryStart]);
+  }, [wanted, tryStart, enabled]);
 
   useEffect(() => { engineRef.current?.setMood(mood); }, [mood]);
 
   useEffect(() => {
     const onVisibility = () => {
       const engine = engineRef.current; if (!engine) return;
-      if (document.hidden) { engine.stop(); setPlaying(false); } else if (wanted) void tryStart();
+      if (document.hidden || !enabled) { engine.stop(); setPlaying(false); } else if (wanted) void tryStart();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [wanted, tryStart]);
+  }, [wanted, tryStart, enabled]);
 
   useEffect(() => () => { engineRef.current?.close(); engineRef.current = null; }, []);
 
@@ -111,6 +119,123 @@ function useAmbientSound(mood: number) {
     setWanted((current) => { const next = !current; try { localStorage.setItem(SOUND_KEY, next ? "on" : "off"); } catch { /* ignore */ } return next; });
   }, []);
   return { wanted, playing, toggle };
+}
+
+const ijamboAudioBytes = new Map<string, Promise<ArrayBuffer>>();
+function getIjamboAudioBytes(url: string): Promise<ArrayBuffer> {
+  let pending = ijamboAudioBytes.get(url);
+  if (!pending) {
+    pending = fetch(url, { mode: "cors", credentials: "omit" }).then(async (response) => {
+      if (!response.ok) throw new Error("Audio track unavailable");
+      return response.arrayBuffer();
+    }).catch((error) => { ijamboAudioBytes.delete(url); throw error; });
+    ijamboAudioBytes.set(url, pending);
+    while (ijamboAudioBytes.size > 2) ijamboAudioBytes.delete(ijamboAudioBytes.keys().next().value as string);
+  }
+  return pending.then((value) => value.slice(0));
+}
+
+function usePostClipAudio(track: IjamboPost["audio"], audioStart = 0, audioEnd = 0, wanted = true) {
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    if (!wanted || !track?.audioUrl) { setPlaying(false); return; }
+    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextClass) { setPlaying(false); return; }
+    let context: AudioContext | null = null;
+    let buffer: AudioBuffer | null = null;
+    let source: AudioBufferSourceNode | null = null;
+    let gain: GainNode | null = null;
+    let disposed = false;
+    let loading = false;
+    let started = false;
+    let shouldStartAfterLoad = false;
+    let unlock: (() => void) | null = null;
+    const start = async () => {
+      if (disposed || started || loading) return;
+      loading = true;
+      try {
+        context ||= new AudioContextClass();
+        if (context.state !== "running") await context.resume();
+        if (disposed) return;
+        if (context.state !== "running") {
+          if (!unlock) {
+            unlock = () => { void start(); if (unlock) { ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!)); unlock = null; } };
+            ["pointerdown", "touchend", "keydown"].forEach((name) => document.addEventListener(name, unlock!, { passive: true, once: true }));
+          }
+          return;
+        }
+        if (!buffer) buffer = await context.decodeAudioData(await getIjamboAudioBytes(track.audioUrl));
+        if (disposed || !buffer || !context || context.state !== "running") return;
+        const duration = buffer.duration;
+        const startAt = Math.max(0, Math.min(duration - 0.1, Number(audioStart) || 0));
+        const endAt = Math.max(startAt + 0.1, Math.min(duration, Number(audioEnd) > startAt ? Number(audioEnd) : duration));
+        // Prepare a 45ms overlap from the clip tail into its head so the loop seam does not click.
+        const sampleRate = buffer.sampleRate;
+        const firstSample = Math.floor(startAt * sampleRate);
+        const lastSample = Math.max(firstSample + 2, Math.floor(endAt * sampleRate));
+        const sampleCount = lastSample - firstSample;
+        const crossfadeSamples = Math.max(1, Math.min(Math.floor(sampleRate * 0.045), Math.floor(sampleCount / 4)));
+        const loopBuffer = context.createBuffer(buffer.numberOfChannels, Math.max(2, sampleCount - crossfadeSamples), sampleRate);
+        for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+          const sourceSamples = buffer.getChannelData(channel);
+          const outputSamples = loopBuffer.getChannelData(channel);
+          const middleStart = firstSample + crossfadeSamples;
+          const middleEnd = lastSample - crossfadeSamples;
+          const middle = sourceSamples.subarray(middleStart, middleEnd);
+          outputSamples.set(middle.subarray(0, outputSamples.length - crossfadeSamples), 0);
+          const mixStart = Math.max(0, outputSamples.length - crossfadeSamples);
+          for (let sample = 0; sample < crossfadeSamples && mixStart + sample < outputSamples.length; sample += 1) {
+            const blend = (sample + 1) / crossfadeSamples;
+            const tail = sourceSamples[lastSample - crossfadeSamples + sample] || 0;
+            const head = sourceSamples[firstSample + sample] || 0;
+            outputSamples[mixStart + sample] = tail * (1 - blend) + head * blend;
+          }
+        }
+        source = context.createBufferSource();
+        source.buffer = loopBuffer;
+        source.loop = true;
+        source.loopStart = 0;
+        source.loopEnd = loopBuffer.duration;
+        gain = context.createGain();
+        gain.gain.setValueAtTime(0.0001, context.currentTime);
+        gain.gain.linearRampToValueAtTime(0.27, context.currentTime + 0.22);
+        source.connect(gain);
+        gain.connect(context.destination);
+        source.start(0);
+        started = true;
+        setPlaying(true);
+      } catch {
+        // Audio URLs can be cross-origin or playback can be blocked until the next user gesture.
+        if (!disposed && !unlock) {
+          unlock = () => { void start(); if (unlock) { ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!)); unlock = null; } };
+          ["pointerdown", "touchend", "keydown"].forEach((name) => document.addEventListener(name, unlock!, { passive: true, once: true }));
+        }
+      } finally {
+        loading = false;
+        if (shouldStartAfterLoad && !disposed && !document.hidden && !started) { shouldStartAfterLoad = false; void start(); }
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        try { gain?.gain.setTargetAtTime(0.0001, context?.currentTime ?? 0, 0.04); source?.stop(); } catch { /* already stopped */ }
+        source?.disconnect(); gain?.disconnect(); source = null; gain = null; started = false; setPlaying(false);
+        if (context && context.state !== "closed") void context.close().catch(() => undefined);
+        context = null;
+      } else if (loading) shouldStartAfterLoad = true;
+      else void start();
+    };
+    void start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (unlock) ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!));
+      try { gain?.gain.setTargetAtTime(0.0001, context?.currentTime ?? 0, 0.04); source?.stop(); } catch { /* already stopped */ }
+      source?.disconnect(); gain?.disconnect();
+      if (context && context.state !== "closed") void context.close().catch(() => undefined);
+    };
+  }, [track?.id, track?.audioUrl, audioStart, audioEnd, wanted]);
+  return playing;
 }
 
 function SoundButton({ wanted, playing, onToggle }: { wanted: boolean; playing: boolean; onToggle: () => void }) {
@@ -122,23 +247,9 @@ function SoundButton({ wanted, playing, onToggle }: { wanted: boolean; playing: 
   );
 }
 
-/* ───────── Card art (pure CSS / SVG, no images to load) ───────── */
-function CardArt({ theme }: { theme: IjamboPost["theme"] }) {
-  if (theme === "sunrise") return (
-    <svg className="ij-art ij-art-scene" viewBox="0 0 390 800" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-      <circle cx="195" cy="470" r="150" fill="#ffe3a6" opacity=".18"/><circle cx="195" cy="470" r="104" fill="#ffe3a6" opacity=".22"/><circle cx="195" cy="470" r="66" fill="#fff3cf" opacity=".96"/>
-      <path d="M0 505 Q90 445 190 495 T390 475 V800 H0z" fill="#6b2a45"/><path d="M0 545 Q110 495 220 540 T390 515 V800 H0z" fill="#4a1e2c"/><path d="M0 595 Q130 555 250 590 T390 575 V800 H0z" fill="#2a0f1b"/>
-    </svg>
-  );
-  if (theme === "midnight") return <div className="ij-art ij-art-stars" aria-hidden="true"><span className="ij-moon"/></div>;
-  if (theme === "royal") return <div className="ij-art ij-art-rays" aria-hidden="true"><span className="ij-art-cross"/></div>;
-  if (theme === "cream") return <div className="ij-art ij-art-frame" aria-hidden="true"><svg viewBox="0 0 26 36" className="ij-frame-cross"><path d="M10 0h6v10h10v6H16v20h-6V16H0v-6h10z" fill="currentColor"/></svg></div>;
-  return <div className="ij-art ij-art-glow" aria-hidden="true"><i className="ij-ring ij-ring-a"/><i className="ij-ring ij-ring-b"/><span className="ij-bigquote">“</span></div>;
-}
+interface PostCardProps { post: IjamboPost; index: number; near: boolean; liked: boolean; saved: boolean; first: boolean; manageable: boolean; onLike: (id: string, force?: boolean) => void; onSave: (id: string) => void; onShare: (post: IjamboPost) => void; onEdit: (post: IjamboPost) => void; onDelete: (post: IjamboPost) => void; }
 
-interface PostCardProps { post: IjamboPost; index: number; near: boolean; liked: boolean; saved: boolean; first: boolean; onLike: (id: string, force?: boolean) => void; onSave: (id: string) => void; onShare: (post: IjamboPost) => void; }
-
-const PostCard = memo(function PostCard({ post, index, near, liked, saved, first, onLike, onSave, onShare }: PostCardProps) {
+const PostCard = memo(function PostCard({ post, index, near, liked, saved, first, manageable, onLike, onSave, onShare, onEdit, onDelete }: PostCardProps) {
   const [burst, setBurst] = useState<{ n: number; x: number; y: number } | null>(null);
   const lastTap = useRef(0);
   const sizeClass = post.text.length <= 48 ? "ij-q-xl" : post.text.length <= 80 ? "ij-q-lg" : "ij-q-md";
@@ -150,17 +261,22 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
       onLike(post.id, true); setBurst((b) => ({ n: (b?.n ?? 0) + 1, x: event.clientX - rect.left, y: event.clientY - rect.top })); lastTap.current = 0;
     } else lastTap.current = now;
   };
-  // Cards far from the screen stay as a plain themed background (same colours, nothing heavy to paint); the neighbours of the current card are fully built before you reach them.
-  if (!near) return <article className={`ij-card ij-theme-${post.theme}`} data-index={index} data-post={post.id} aria-hidden="true"/>;
+  const backgroundId = post.backgroundId || LEGACY_BACKGROUND_BY_THEME[post.theme] || "legacy-01";
+  const background = resolveIjamboBackground(backgroundId);
+  const themeClass = background.isLegacy ? `ij-theme-${post.theme}` : "ij-theme-custom";
+  const backgroundStyle = { background: background.definition.background } as React.CSSProperties;
+  // Keep neighbour cards lightweight; their gradient still comes from the shared registry.
+  if (!near) return <article className={`ij-card ${themeClass}`} style={backgroundStyle} data-index={index} data-post={post.id} aria-hidden="true"/>;
   return (
-    <article className={`ij-card ij-near ij-theme-${post.theme}`} data-index={index} data-post={post.id} onClick={handleTap} aria-label={`${post.reference}: ${post.text}`}>
-      <CardArt theme={post.theme}/>
-      <div className="ij-body">
+    <article className={`ij-card ij-near ${themeClass}`} style={backgroundStyle} data-index={index} data-post={post.id} onClick={handleTap} aria-label={`${post.reference}: ${post.text}`}>
+      <IjamboBackgroundArt backgroundId={backgroundId}/>
+      {post.layers?.length ? <div className="ij-published-layers">{post.layers.map((layer) => <div key={layer.id} className="ij-published-layer" style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align }}>{layer.text}</div>)}{post.reference && <div className="ij-published-ref">{post.reference}</div>}</div> : <div className="ij-body">
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
         <div className="ij-ref"><span>{post.reference}</span></div>
-      </div>
+      </div>}
+      {manageable && <div className="ij-owner-tools"><button type="button" onClick={(event) => { event.stopPropagation(); onEdit(post); }} aria-label="Edit this post"><Pencil size={15}/> Edit</button><button type="button" onClick={(event) => { event.stopPropagation(); onDelete(post); }} aria-label="Delete this post"><Trash2 size={15}/> Delete</button></div>}
       <div className="ij-rail">
-        <button type="button" className={`ij-action ${liked ? "ij-action-on ij-action-like" : ""}`} onClick={() => onLike(post.id)} aria-pressed={liked} aria-label={liked ? "Remove like" : "Like"}><i><Heart size={24} fill={liked ? "currentColor" : "none"}/></i><b>{compact(post.likes + (liked ? 1 : 0))}</b></button>
+        <button type="button" className={`ij-action ${liked ? "ij-action-on ij-action-like" : ""}`} onClick={() => onLike(post.id)} aria-pressed={liked} aria-label={liked ? "Remove like" : "Like"}><i><Heart size={24} fill={liked ? "currentColor" : "none"}/></i><b>{compact(post.likes || 0)}</b></button>
         <button type="button" className={`ij-action ${saved ? "ij-action-on" : ""}`} onClick={() => onSave(post.id)} aria-pressed={saved} aria-label={saved ? "Remove from saved" : "Save"}><i><Bookmark size={24} fill={saved ? "currentColor" : "none"}/></i><b>{saved ? "Saved" : "Save"}</b></button>
         <button type="button" className="ij-action ij-action-share" onClick={() => onShare(post)} aria-label="Share"><i><Share2 size={23}/></i><b>Share</b></button>
       </div>
@@ -175,17 +291,91 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
 });
 
 function IjamboPageInner() {
-  const posts = IJAMBO_POSTS;
-  const [liked, setLiked] = useState<string[]>(() => readList(LIKES_KEY));
+  const [posts, setPosts] = useState<IjamboPost[]>(IJAMBO_POSTS);
   const [saved, setSaved] = useState<string[]>(() => readList(SAVES_KEY));
+  const [initialTargetId] = useState(() => {
+    const safeDecode = (value: string) => { try { return decodeURIComponent(value); } catch { return value; } };
+    const pathId = safeDecode(window.location.pathname.split("/").filter(Boolean)[1] || "");
+    const hashId = safeDecode(window.location.hash.replace(/^#/, ""));
+    const remembered = (() => { try { return localStorage.getItem("ijambo-last-viewed") || ""; } catch { return ""; } })();
+    return pathId || hashId || remembered;
+  });
   const [active, setActive] = useState(() => {
-    const id = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-    const found = id ? IJAMBO_POSTS.findIndex((post) => post.id === id) : -1;
+    const found = initialTargetId ? IJAMBO_POSTS.findIndex((post) => post.id === initialTargetId) : -1;
     return found >= 0 ? found : 0;
   });
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [canCreate, setCanCreate] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [editingPost, setEditingPost] = useState<IjamboPost | null>(null);
+  const [feedError, setFeedError] = useState("");
+  const [feedLoaded, setFeedLoaded] = useState(false);
+  const [feedPage, setFeedPage] = useState(2);
+  const [feedHasMore, setFeedHasMore] = useState(false);
+  const loadingMoreRef = useRef(false);
   const feedRef = useRef<HTMLDivElement | null>(null);
-  const sound = useAmbientSound(posts[active]?.mood ?? 0);
+  const activePost = posts[active];
+  const activePostTrack = activePost?.audio || null;
+  const ambientSound = useAmbientSound(activePost?.mood ?? 0, !activePostTrack);
+  const clipPlaying = usePostClipAudio(activePostTrack, activePost?.audioStart, activePost?.audioEnd, ambientSound.wanted);
+  const sound = { ...ambientSound, playing: activePostTrack ? clipPlaying : ambientSound.playing };
   const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const loadInitialFeed = async () => {
+      try {
+        const result = await api.ijamboFeed(1, 20);
+        if (!alive) return;
+        let normalized = (result.posts || []).map(normalizeIjamboPost);
+        const targetIndex = initialTargetId ? normalized.findIndex((post) => post.id === initialTargetId) : -1;
+        if (targetIndex >= 0) {
+          setActive(targetIndex);
+        } else if (initialTargetId) {
+          try {
+            const detail = await api.ijamboPost(initialTargetId);
+            if (!alive) return;
+            if (detail.post) { normalized = [normalizeIjamboPost(detail.post), ...normalized]; setActive(0); }
+          } catch { /* A removed or invalid deep link falls back to the available feed. */ }
+        }
+        if (!alive) return;
+        if (normalized.length) {
+          setPosts(normalized);
+          if (!initialTargetId) setActive(Math.floor(Date.now() / 86_400_000) % normalized.length);
+        } else {
+          const legacyIndex = initialTargetId ? IJAMBO_POSTS.findIndex((post) => post.id === initialTargetId) : -1;
+          setPosts(IJAMBO_POSTS);
+          setActive(legacyIndex >= 0 ? legacyIndex : Math.floor(Date.now() / 86_400_000) % IJAMBO_POSTS.length);
+        }
+        setFeedPage((result.pagination?.page || 1) + 1);
+        setFeedHasMore((result.pagination?.page || 1) < (result.pagination?.totalPages || 1));
+        setFeedError("");
+      } catch (cause) {
+        if (alive) {
+          setFeedError(cause instanceof Error ? cause.message : "Ijambo could not load right now.");
+          setPosts(IJAMBO_POSTS);
+          const legacyIndex = initialTargetId ? IJAMBO_POSTS.findIndex((post) => post.id === initialTargetId) : -1;
+          setActive(legacyIndex >= 0 ? legacyIndex : Math.floor(Date.now() / 86_400_000) % IJAMBO_POSTS.length);
+          setFeedHasMore(false);
+        }
+      } finally { if (alive) setFeedLoaded(true); }
+    };
+    void loadInitialFeed();
+    return () => { alive = false; };
+  }, [initialTargetId]);
+  useEffect(() => {
+    let alive = true;
+    const refreshCreatorAccess = () => {
+      if (!getRegisteredAuthToken()) { setCanCreate(false); setCurrentUserId(""); setIsAdmin(false); return; }
+      void api.me().then(({ user }) => { if (alive) { setCurrentUserId(user.id || ""); setIsAdmin(Boolean(user.isAdmin)); setCanCreate(Boolean(user.isAdmin || user.canCreateIjambo)); } }).catch(() => { if (alive) { setCanCreate(false); setCurrentUserId(""); setIsAdmin(false); } });
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") refreshCreatorAccess(); };
+    refreshCreatorAccess();
+    window.addEventListener("meet-auth-changed", refreshCreatorAccess);
+    window.addEventListener("focus", refreshCreatorAccess);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { alive = false; window.removeEventListener("meet-auth-changed", refreshCreatorAccess); window.removeEventListener("focus", refreshCreatorAccess); document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
 
   // Wait (briefly) for the verse font so text never visibly swaps after the page appears.
   useEffect(() => {
@@ -196,7 +386,9 @@ function IjamboPageInner() {
     return () => { alive = false; window.clearTimeout(timer); };
   }, []);
 
-  const barColor = BAR_COLORS[posts[active]?.theme ?? "end"] ?? BAR_COLORS.burgundy;
+  const activeBackgroundId = posts[active]?.backgroundId || LEGACY_BACKGROUND_BY_THEME[posts[active]?.theme || "burgundy"] || "legacy-01";
+  const activeBackground = resolveIjamboBackground(activeBackgroundId);
+  const barColor = BAR_COLORS[posts[active]?.theme ?? "end"] ?? (activeBackground.textTone === "dark" ? "#fbf7f3" : BAR_COLORS.burgundy);
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!meta) return;
@@ -216,21 +408,53 @@ function IjamboPageInner() {
     return () => root.classList.remove("ijambo-route");
   }, []);
 
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || !feedHasMore) return;
+    loadingMoreRef.current = true;
+    try {
+      const result = await api.ijamboFeed(feedPage, 20);
+      const batch = (result.posts || []).map(normalizeIjamboPost);
+      setPosts((current) => [...current, ...batch.filter((post) => !current.some((item) => item.id === post.id))]);
+      setFeedPage((result.pagination?.page || feedPage) + 1);
+      setFeedHasMore((result.pagination?.page || feedPage) < (result.pagination?.totalPages || 1));
+    } catch (cause) { toast(cause instanceof Error ? cause.message : "More Ijambo posts could not load."); setFeedHasMore(false); }
+    finally { loadingMoreRef.current = false; }
+  }, [feedHasMore, feedPage]);
+
   useEffect(() => {
     const feed = feedRef.current; if (!feed) return;
     const observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => { if (entry.isIntersecting && entry.intersectionRatio >= 0.6) setActive(Number((entry.target as HTMLElement).dataset.index) || 0); });
-    }, { root: feed, threshold: [0.6] });
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const target = entry.target as HTMLElement;
+        if (target.dataset.loadMore === "true") { void loadMore(); return; }
+        if (entry.intersectionRatio >= 0.6 && target.dataset.post) setActive(Number(target.dataset.index) || 0);
+      });
+    }, { root: feed, threshold: [0.2, 0.6] });
     feed.querySelectorAll("[data-index]").forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [posts.length]);
+  }, [posts.length, loadMore, feedHasMore]);
+
 
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-    if (!id) return;
-    const target = feedRef.current?.querySelector(`[data-post="${CSS.escape(id)}"]`) as HTMLElement | null;
-    if (target) feedRef.current?.scrollTo({ top: target.offsetTop, behavior: "auto" });
-  }, []);
+    const nextAudio = posts[active + 1]?.audio?.audioUrl;
+    if (!nextAudio || typeof fetch !== "function") return;
+    void getIjamboAudioBytes(nextAudio).catch(() => undefined);
+  }, [active, posts]);
+
+  useEffect(() => {
+    if (!feedLoaded || !initialTargetId) return;
+    const target = feedRef.current?.querySelector(`[data-post="${CSS.escape(initialTargetId)}"]`) as HTMLElement | null;
+    if (target) { feedRef.current?.scrollTo({ top: target.offsetTop, behavior: "auto" }); setActive(Number(target.dataset.index) || 0); }
+  }, [posts, feedLoaded, initialTargetId]);
+
+  useEffect(() => {
+    if (!feedLoaded) return;
+    const post = posts[active]; if (!post) return;
+    try { localStorage.setItem("ijambo-last-viewed", post.id); } catch { /* ignore */ }
+    const nextUrl = `/ijambo/${encodeURIComponent(post.id)}`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) window.history.replaceState(window.history.state, "", nextUrl);
+  }, [active, posts, feedLoaded]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -245,13 +469,32 @@ function IjamboPageInner() {
   }, []);
 
   const toggleLike = useCallback((id: string, force?: boolean) => {
-    setLiked((current) => { const has = current.includes(id); if (force && has) return current; const next = has ? current.filter((v) => v !== id) : [...current, id]; writeList(LIKES_KEY, next); return next; });
-  }, []);
+    const target = posts.find((post) => post.id === id);
+    if (!target) return;
+    const currentlyLiked = Boolean(target.likedByMe);
+    if (force && currentlyLiked) return;
+    if (!getRegisteredAuthToken()) {
+      toast("Sign in to like this Ijambo post.");
+      window.dispatchEvent(new CustomEvent("meet-open-auth"));
+      return;
+    }
+    const nextLiked = force ? true : !currentlyLiked;
+    const previousCount = target.likes || 0;
+    setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: nextLiked, likes: Math.max(0, previousCount + (nextLiked ? 1 : -1)) } : post));
+    const request = nextLiked ? api.ijamboLike(id) : api.ijamboUnlike(id);
+    void request.then((result) => {
+      setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: result.likedByMe, likes: result.likeCount } : post));
+    }).catch((cause) => {
+      setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: currentlyLiked, likes: previousCount } : post));
+      if ((cause as { status?: number })?.status === 401) window.dispatchEvent(new CustomEvent("meet-open-auth"));
+      toast(cause instanceof Error ? cause.message : "Your like could not be saved.");
+    });
+  }, [posts]);
   const toggleSave = useCallback((id: string) => {
     setSaved((current) => { const has = current.includes(id); const next = has ? current.filter((v) => v !== id) : [...current, id]; writeList(SAVES_KEY, next); toast(has ? "Removed from saved" : "Saved to your collection"); return next; });
   }, []);
   const share = useCallback(async (post: IjamboPost) => {
-    const url = `${window.location.origin}/ijambo#${post.id}`;
+    const url = `${window.location.origin}/ijambo/${encodeURIComponent(post.id)}`;
     const text = `“${post.text}” — ${post.reference}`;
     try {
       if (navigator.share) { await navigator.share({ title: "Ijambo · Ijambo ry’Imana", text, url }); return; }
@@ -259,7 +502,17 @@ function IjamboPageInner() {
     } catch (error) { if ((error as Error)?.name !== "AbortError") { try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("Verse link copied"); } catch { toast("Could not share right now"); } } }
   }, []);
 
-  const likedSet = useMemo(() => new Set(liked), [liked]);
+  const editPost = useCallback((post: IjamboPost) => setEditingPost(post), []);
+  const deletePost = useCallback(async (post: IjamboPost) => {
+    if (!window.confirm("Delete this Ijambo post? This also removes its likes.")) return;
+    try {
+      await api.ijamboDeletePost(post.id);
+      setPosts((current) => current.filter((item) => item.id !== post.id));
+      toast("Ijambo post deleted.");
+    } catch (cause) { toast(cause instanceof Error ? cause.message : "The post could not be deleted."); }
+  }, []);
+
+  const likedSet = useMemo(() => new Set(posts.filter((post) => post.likedByMe).map((post) => post.id)), [posts]);
   const savedSet = useMemo(() => new Set(saved), [saved]);
   const style = { "--ij-count": posts.length } as CSSProperties;
 
@@ -268,19 +521,22 @@ function IjamboPageInner() {
       <div className="ij-stage">
         <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }}>
           {posts.map((post, index) => (
-            <PostCard key={post.id} post={post} index={index} near={Math.abs(index - active) <= 1} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} onLike={toggleLike} onSave={toggleSave} onShare={share}/>
+            <PostCard key={post.id} post={post} index={index} near={Math.abs(index - active) <= 1} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} manageable={Boolean(isAdmin || (currentUserId && post.creatorId === currentUserId))} onLike={toggleLike} onSave={toggleSave} onShare={share} onEdit={editPost} onDelete={deletePost}/>
           ))}
-          <article className="ij-card ij-theme-end" data-index={posts.length}>
+          <article className="ij-card ij-theme-end" data-index={posts.length} data-load-more="true">
             <div className="ij-body ij-end">
-              <p className="ij-quote ij-q-lg">Ijambo ry’Imana rirahari uyu munsi.</p>
-              <p className="ij-end-note">That is all for today. Come back tomorrow for a new word.</p>
+              <p className="ij-quote ij-q-lg">{feedHasMore ? "More words are waiting." : "Ijambo ry’Imana rirahari uyu munsi."}</p>
+              <p className="ij-end-note">{feedHasMore ? "Loading more posts…" : "That is all for today. Come back tomorrow for a new word."}</p>
               <button type="button" className="ij-end-btn" onClick={() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })}>Back to the first word</button>
             </div>
           </article>
         </div>
         <button type="button" className="ij-menu" aria-label="Open menu" onClick={() => window.dispatchEvent(new CustomEvent("ijambo-menu"))}><Menu size={20}/></button>
         <SoundButton wanted={sound.wanted} playing={sound.playing} onToggle={sound.toggle}/>
+        {canCreate && <button type="button" className="ij-create" onClick={() => setStudioOpen(true)} aria-label="Create an Ijambo post"><span>+</span></button>}
       </div>
+      {feedError && <span className="ij-feed-notice" role="status">Showing saved Ijambo content while the live feed is unavailable.</span>}
+      {(studioOpen || editingPost) && <IjamboStudio initialPost={editingPost} onClose={() => { setStudioOpen(false); setEditingPost(null); }} onPublished={(post) => { const background = resolveIjamboBackground(post.backgroundId); const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom"; const normalized = { ...post, theme, mood: 0 } as IjamboPost; setPosts((current) => current.some((item) => item.id === normalized.id) ? current.map((item) => item.id === normalized.id ? normalized : item) : [normalized, ...current]); if (!editingPost) setActive(0); setStudioOpen(false); setEditingPost(null); if (!editingPost) requestAnimationFrame(() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })); toast(editingPost ? "Your changes were saved." : "Your Ijambo post is now published."); }}/>} 
     </section>
   );
 }

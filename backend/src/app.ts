@@ -10,6 +10,8 @@ import recordingRoutes from "./routes/recordings.js";
 import adminRoutes from "./routes/admin.js";
 import analyticsRoutes from "./routes/analytics.js";
 import webhookRoutes from "./routes/webhooks.js";
+import ijamboRoutes from "./routes/ijambo.js";
+import ijamboAudioRoutes from "./routes/ijamboAudio.js";
 import { PlatformEvent } from "./models/PlatformEvent.js";
 import { runRecordingRetentionSweep } from "./lib/recordingRetention.js";
 
@@ -190,6 +192,8 @@ export function createApp(): Express {
   app.use("/api/recordings", recordingRoutes);
   app.use("/api/admin", adminRoutes);
   app.use("/api/meetings", meetingRoutes);
+  app.use("/api/ijambo-audio", ijamboAudioRoutes);
+  app.use("/api/ijambo", ijamboRoutes);
 
   app.use((_req, res) => res.status(404).json({ error: "Route not found." }));
   app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {

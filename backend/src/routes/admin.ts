@@ -16,6 +16,7 @@ const router = Router();
 router.use(optionalAuth, requireAuth, requireRegisteredAuth, requireSystemAdmin);
 const userStatusSchema = z.object({ status: z.enum(["active", "suspended"]) });
 const meetingPermissionSchema = z.object({ allowed: z.boolean() });
+const ijamboPermissionSchema = z.object({ allowed: z.boolean() });
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const pageParams = (req: any) => ({
   page: Math.max(1, Math.min(100_000, Number(req.query.page) || 1)),
@@ -232,7 +233,7 @@ router.get("/users", async (req, res) => {
     if (["active", "suspended"].includes(status)) filter.accountStatus = status;
     const total = await User.countDocuments(filter);
     const currentPage = Math.min(page, Math.max(1, Math.ceil(total / limit)));
-    const users = await User.find(filter).sort({ createdAt: sortOrder(req), _id: sortOrder(req) }).skip((currentPage - 1) * limit).limit(limit).select("displayName email picture platformRole accountStatus canCreateMeetings createdAt").lean();
+    const users = await User.find(filter).sort({ createdAt: sortOrder(req), _id: sortOrder(req) }).skip((currentPage - 1) * limit).limit(limit).select("displayName email picture platformRole accountStatus canCreateMeetings canCreateIjambo createdAt").lean();
     const generatedAt = new Date();
     const sessionActiveSince = new Date(generatedAt.getTime() - 3 * 60_000);
     const sessions = await UserSession.find({ user: { $in: users.map((user) => user._id) }, revokedAt: null, expiresAt: { $gt: generatedAt }, lastSeenAt: { $gte: sessionActiveSince } }).sort({ lastSeenAt: -1 }).select("user createdAt lastSeenAt expiresAt userAgent").lean();
@@ -243,7 +244,7 @@ router.get("/users", async (req, res) => {
     }
     return res.json({ users: users.map((user) => ({
       id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "",
-      platformRole: user.platformRole || "member", accountStatus: user.accountStatus || "active", canCreateMeetings: Boolean(user.canCreateMeetings), createdAt: user.createdAt,
+      platformRole: user.platformRole || "member", accountStatus: user.accountStatus || "active", canCreateMeetings: Boolean(user.canCreateMeetings), canCreateIjambo: Boolean(user.canCreateIjambo), createdAt: user.createdAt,
       sessions: (sessionsByUser.get(String(user._id)) || []).map((item) => ({ createdAt: item.createdAt, lastSeenAt: item.lastSeenAt, expiresAt: item.expiresAt, userAgent: item.userAgent })),
     })), pagination: pageResult(currentPage, limit, total) });
   } catch (error) {
@@ -285,6 +286,23 @@ router.patch("/users/:id/meeting-permission", async (req, res) => {
   } catch (error) {
     console.error("[admin/user-meeting-permission] failed", error);
     return res.status(500).json({ error: "Could not update meeting creation permission." });
+  }
+});
+
+router.patch("/users/:id/ijambo-permission", async (req, res) => {
+  const parsed = ijamboPermissionSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Choose whether this account may create Ijambo posts." });
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: "Account not found." });
+    if (user.platformRole === "system_admin") return res.status(400).json({ error: "System administrators already have Ijambo creator access." });
+    user.canCreateIjambo = parsed.data.allowed;
+    await user.save();
+    await audit(req.auth!.userId, req.auth!.displayName, parsed.data.allowed ? "ijambo_creator_permission_granted" : "ijambo_creator_permission_revoked", { targetUserId: String(user._id), targetEmail: user.email });
+    return res.json({ success: true, user: { id: String(user._id), canCreateIjambo: user.canCreateIjambo } });
+  } catch (error) {
+    console.error("[admin/user-ijambo-permission] failed", error);
+    return res.status(500).json({ error: "Could not update Ijambo creator permission." });
   }
 });
 
@@ -434,6 +452,21 @@ router.delete("/users/:id", async (req, res) => {
     }
     await Promise.all([
       UserSession.deleteMany({ user: user._id }),
+      // Cascade Ijambo likes on user deletion so post counts remain database-accurate.
+      (await import("../models/IjamboLike.js")).IjamboLike.deleteMany({ user: user._id }),
+      // Deleting a creator removes their posts and likes attached to those posts; no orphaned like counts remain.
+      (async () => {
+        const { IjamboPost } = await import("../models/IjamboPost.js");
+        const { IjamboLike } = await import("../models/IjamboLike.js");
+        const { IjamboAudio } = await import("../models/IjamboAudio.js");
+        const ownedPosts = await IjamboPost.find({ creator: user._id }).select("_id audioId").lean();
+        const createdPostIds = ownedPosts.map((post: any) => post._id);
+        await IjamboLike.deleteMany({ post: { $in: createdPostIds } });
+        await IjamboPost.deleteMany({ creator: user._id });
+        const audioCounts = new Map<string, number>();
+        for (const post of ownedPosts) if (post.audioId) audioCounts.set(String(post.audioId), (audioCounts.get(String(post.audioId)) || 0) + 1);
+        await Promise.all([...audioCounts].map(([audioId, count]) => IjamboAudio.updateOne({ _id: audioId, usageCount: { $gte: count } }, { $inc: { usageCount: -count } })));
+      })(),
       Attendance.deleteMany({ participantId: String(user._id) }),
       PrivateMessage.deleteMany({ $or: [{ senderUserId: String(user._id) }, { recipientUserId: String(user._id) }] }),
       Meeting.updateMany({}, { $pull: { participantAccounts: { userId: String(user._id) }, bannedUserIds: String(user._id) } }),

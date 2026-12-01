@@ -5,6 +5,7 @@ export interface User {
   picture?: string;
   isAdmin?: boolean;
   canCreateMeetings?: boolean;
+  canCreateIjambo?: boolean;
 }
 
 export interface Meeting {

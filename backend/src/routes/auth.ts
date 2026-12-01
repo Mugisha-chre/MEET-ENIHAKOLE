@@ -82,9 +82,9 @@ async function issueEmailSession(user: any, req: any) {
 }
 
 
-function publicUser(user: { _id: unknown; displayName: string; email: string; picture?: string | null; platformRole?: string; canCreateMeetings?: boolean }) {
+function publicUser(user: { _id: unknown; displayName: string; email: string; picture?: string | null; platformRole?: string; canCreateMeetings?: boolean; canCreateIjambo?: boolean }) {
   const isAdmin = user.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(user.email);
-  return { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin) };
+  return { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin), canCreateIjambo: Boolean(user.canCreateIjambo || isAdmin) };
 }
 
 function systemAdminEmails(): Set<string> { return new Set((process.env.SYSTEM_ADMIN_EMAILS || "").split(",").map((item) => item.trim().toLowerCase()).filter(Boolean)); }
@@ -270,10 +270,10 @@ router.post("/google", async (req, res) => {
 });
 
 router.get("/me", optionalAuth, requireRegisteredAuth, requireAuth, async (req, res) => {
-  const user = await User.findById(req.auth!.userId).select("displayName email picture platformRole canCreateMeetings").lean();
+  const user = await User.findById(req.auth!.userId).select("displayName email picture platformRole canCreateMeetings canCreateIjambo").lean();
   if (!user) return res.status(401).json({ error: "Your account is no longer available." });
   const isAdmin = user.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(user.email);
-  const profile = { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin) };
+  const profile = { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin), canCreateIjambo: Boolean(user.canCreateIjambo || isAdmin) };
   // Keep people signed in until they log out: every app start extends the session and hands back a fresh long-lived token.
   let token: string | undefined;
   const sessionId = req.auth!.sessionId;
@@ -292,7 +292,7 @@ router.patch("/profile", optionalAuth, requireRegisteredAuth, requireAuth, async
   if (!parsed.success) return res.status(400).json({ error: "Enter your first and last name." });
   const displayName = `${parsed.data.firstName} ${parsed.data.lastName}`.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   try {
-    const user = await User.findByIdAndUpdate(req.auth!.userId, { $set: { displayName } }, { new: true, runValidators: true }).select("displayName email picture platformRole canCreateMeetings");
+    const user = await User.findByIdAndUpdate(req.auth!.userId, { $set: { displayName } }, { new: true, runValidators: true }).select("displayName email picture platformRole canCreateMeetings canCreateIjambo");
     if (!user) return res.status(404).json({ error: "Your account is no longer available." });
     return res.json({ user: publicUser(user) });
   } catch (error) {
@@ -321,7 +321,7 @@ router.post("/profile-picture", optionalAuth, requireRegisteredAuth, requireAuth
     const response = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`, { method: "POST", body: form, signal: AbortSignal.timeout(30_000) });
     const result = await response.json().catch(() => ({})) as { secure_url?: string; error?: { message?: string } };
     if (!response.ok || !result.secure_url) return res.status(502).json({ error: result.error?.message || "Cloudinary could not upload this profile photo." });
-    const user = await User.findByIdAndUpdate(req.auth!.userId, { $set: { picture: result.secure_url } }, { new: true }).select("displayName email picture platformRole canCreateMeetings");
+    const user = await User.findByIdAndUpdate(req.auth!.userId, { $set: { picture: result.secure_url } }, { new: true }).select("displayName email picture platformRole canCreateMeetings canCreateIjambo");
     if (!user) return res.status(404).json({ error: "Your account is no longer available." });
     return res.status(201).json({ user: publicUser(user) });
   } catch (error) {

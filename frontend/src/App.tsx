@@ -536,6 +536,11 @@ export default function App() {
   }, [location.pathname]);
 
   const openAuth = useCallback(() => setAuthOpen(true), []);
+  useEffect(() => {
+    const requestAuth = () => openAuth();
+    window.addEventListener("meet-open-auth", requestAuth);
+    return () => window.removeEventListener("meet-open-auth", requestAuth);
+  }, [openAuth]);
   const openSchedule = useCallback((_instant = false) => {
     if (!user || (!user.canCreateMeetings && !user.isAdmin)) {
       window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Meeting creation is currently managed by the Super Admin." } }));
@@ -553,6 +558,7 @@ export default function App() {
     rememberKnownEmail(nextUser.email);
     setUser(nextUser);
     writeCache("user", nextUser);
+    window.dispatchEvent(new Event("meet-auth-changed"));
     setAuthOpen(false);
     void refreshMeetings(true);
   }, [refreshMeetings, user]);
@@ -562,6 +568,7 @@ export default function App() {
     clearAuthToken();
     removeCache("user"); removeCache("mine"); clearCachePrefix("meeting:"); clearCachePrefix("admin:"); clearCachePrefix("recordings:"); clearCachePrefix("notes:");
     setUser(null);
+    window.dispatchEvent(new Event("meet-auth-changed"));
     setMeetings([]);
     void refreshMeetings(true);
   }, [refreshMeetings]);
@@ -611,6 +618,7 @@ export default function App() {
         <Route path="/meetings" element={<Navigate to="/" replace />} />
         <Route path="/recordings" element={RECORDING_UI_ENABLED ? <AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><RecordingsPage /></AppShell> : <Navigate to="/" replace />} />
         <Route path="/ijambo" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><IjamboPage /></AppShell>} />
+        <Route path="/ijambo/:postId" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><IjamboPage /></AppShell>} />
         <Route path="/admin" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>{user?.isAdmin ? <AdminCenterPage /> : <Navigate to="/" replace />}</AppShell>} />
         <Route path="/auth/verify" element={<AuthVerifyPage />} />
         <Route path="/share/:slug" element={<ShareRedirect />} />
@@ -621,7 +629,7 @@ export default function App() {
       {activeRoomSlug && <MeetingRoomPage key={activeRoomSlug} slug={activeRoomSlug} isActive={activeRoomVisible}/>}
       {logoutAsk && <ConfirmPrompt icon={<LogOut size={26}/>} title="Log out of your account?" message="You will need to log in again to host prayers or see your recordings. Guests can still join with a name." confirmLabel="Yes, log out" cancelLabel="No, stay logged in" onCancel={() => setLogoutAsk(false)} onConfirm={() => { setLogoutAsk(false); performLogout(); }}/>}
       {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onAuthenticated={completeAuth} currentName={user?.displayName} />}
-      <LoginReminder loggedIn={Boolean(user)} blocked={authOpen || logoutAsk || scheduleOpen || Boolean(activeRoomSlug) || /^\/(room|meeting)\//.test(location.pathname) || location.pathname === "/ijambo"} onLogin={openAuth} />
+      <LoginReminder loggedIn={Boolean(user)} blocked={authOpen || logoutAsk || scheduleOpen || Boolean(activeRoomSlug) || /^\/(room|meeting)\//.test(location.pathname) || /^\/ijambo(?:\/|$)/.test(location.pathname)} onLogin={openAuth} />
       {profileEditOpen && user && <ProfileEditModal user={user} onClose={() => setProfileEditOpen(false)} onUpdated={(nextUser) => { setUser(nextUser); writeCache("user", nextUser); setProfileEditOpen(false); window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your profile has been updated." } })); }} />}
       {scheduleOpen && user && (user.canCreateMeetings || user.isAdmin) && <ScheduleModal onClose={() => setScheduleOpen(false)} onCreated={(meeting) => {
         if (meeting.meetingType === "prayer") {
@@ -954,7 +962,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   const [helpOpen, setHelpOpen] = useState(false);
   const { user, openAuth, openSchedule, signOut } = useAppContext();
   const location = useLocation();
-  const routeActive = location.pathname === "/recordings" ? "recordings" : location.pathname === "/ijambo" ? "ijambo" : location.pathname === "/admin" ? "admin" : "home";
+  const routeActive = location.pathname === "/recordings" ? "recordings" : /^\/ijambo(?:\/|$)/.test(location.pathname) ? "ijambo" : location.pathname === "/admin" ? "admin" : "home";
   // The tapped link turns active on the spot (no gray in-between), then the route catches up.
   const [pendingActive, setPendingActive] = useState<string | null>(null);
   useEffect(() => { setPendingActive(null); }, [location.pathname]);

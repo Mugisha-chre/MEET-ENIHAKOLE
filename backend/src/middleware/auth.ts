@@ -10,6 +10,7 @@ export interface AuthPayload {
   picture?: string;
   platformRole?: "member" | "system_admin";
   canCreateMeetings?: boolean;
+  canCreateIjambo?: boolean;
   isGuest?: boolean;
   guestId?: string;
   meetingSlug?: string;
@@ -63,7 +64,7 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
       const session = await UserSession.findOne({ sessionId: claims.sid, revokedAt: null, expiresAt: { $gt: new Date() } }).select("sessionId").lean();
       if (!session) return next();
     }
-    const user = await User.findById(decoded.sub).select("displayName email picture platformRole accountStatus canCreateMeetings").lean();
+    const user = await User.findById(decoded.sub).select("displayName email picture platformRole accountStatus canCreateMeetings canCreateIjambo").lean();
     if (user && user.accountStatus !== "suspended") {
       req.auth = {
         userId: String(user._id),
@@ -72,6 +73,7 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
         picture: user.picture || "",
         platformRole: user.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(user.email) ? "system_admin" : "member",
         canCreateMeetings: Boolean(user.canCreateMeetings),
+        canCreateIjambo: Boolean(user.canCreateIjambo),
         sessionId: typeof claims.sid === "string" ? claims.sid : undefined,
       };
     }
