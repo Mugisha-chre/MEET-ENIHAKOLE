@@ -12,10 +12,20 @@ import { IJAMBO_BACKGROUNDS, DEFAULT_IJAMBO_BACKGROUND_ID } from "../../../front
 const router = Router();
 router.use(optionalAuth);
 const backgroundIds = new Set(IJAMBO_BACKGROUNDS.map((background) => background.id));
-const legacyPostBackgrounds: Record<string, string> = {
-  "zaburi-23-1": "legacy-01", "zaburi-119-105": "legacy-02", "yohani-8-12": "legacy-03",
-  "zaburi-27-14": "legacy-05", "matayo-11-28": "legacy-04", "isaya-41-10": "legacy-01",
+// One-time, id-scoped migration removes the six examples inserted by the former empty-feed fallback.
+// Their legacy background definitions remain in the shared registry and are not touched.
+const retiredSeedPostIds = ["zaburi-23-1", "zaburi-119-105", "yohani-8-12", "zaburi-27-14", "matayo-11-28", "isaya-41-10"];
+let retiredSeedCleanup: Promise<void> | null = null;
+const cleanRetiredSeedPosts = () => {
+  if (!retiredSeedCleanup) {
+    retiredSeedCleanup = (async () => {
+      await IjamboLike.deleteMany({ post: { $in: retiredSeedPostIds } });
+      await IjamboPost.deleteMany({ _id: { $in: retiredSeedPostIds } });
+    })().catch((error) => { retiredSeedCleanup = null; throw error; });
+  }
+  return retiredSeedCleanup;
 };
+router.use((_req, _res, next) => { void cleanRetiredSeedPosts().then(() => next()).catch(next); });
 const isSafePostId = (value: string) => /^[a-zA-Z0-9_-]{2,100}$/.test(value);
 function getSafePostId(req: Request): string | null {
   const value = req.params.id;
@@ -42,10 +52,22 @@ const postParams = z.object({
   audioId: z.string().regex(/^[a-f\d]{24}$/i).nullable().optional(),
   audioStart: z.number().min(0).max(3600).optional(),
   audioEnd: z.number().min(0).max(3600).optional(),
+  audioDisplay: z.enum(["none", "chip", "sticker"]).optional(),
 });
 
 function isAdmin(req: Request): boolean {
   return Boolean(req.auth && !req.auth.isGuest && req.auth.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(req.auth.email));
+}
+function warmIjamboShareImage(postId: string, updatedAt: Date | string | undefined) {
+  const configuredSite = (process.env.PUBLIC_SITE_URL || process.env.FRONTEND_APP_URL || "").trim().replace(/\/+$/, "");
+  if (!/^https:\/\//i.test(configuredSite)) return;
+  const timestamp = updatedAt ? new Date(String(updatedAt)).getTime() : Date.now();
+  const version = Number.isFinite(timestamp) ? timestamp : Date.now();
+  const url = `${configuredSite}/api/ijambo-image/${encodeURIComponent(postId)}?v=${version}`;
+  // Warm the versioned Vercel CDN image after commit; publishing is never held open by OG rendering.
+  void fetch(url, { headers: { accept: "image/png" }, signal: AbortSignal.timeout(8000) })
+    .then(async (response) => { if (!response.ok) console.warn(`[ijambo/share-warm] image cache warm returned ${response.status}`); await response.body?.cancel().catch(() => undefined); })
+    .catch((error) => console.warn("[ijambo/share-warm] deferred image warm failed", error instanceof Error ? error.message : "unknown"));
 }
 async function requireCreator(req: Request, res: Response, next: NextFunction) {
   if (!req.auth || req.auth.isGuest) return res.status(401).json({ error: "Sign in to create Ijambo posts." });
@@ -61,11 +83,11 @@ async function requireCreator(req: Request, res: Response, next: NextFunction) {
 function postJson(post: any, likeCount: number, likedByMe: boolean, audio: any = null) {
   return {
     id: String(post._id), creatorId: String(post.creator), creatorName: post.creatorName,
-    backgroundId: backgroundIds.has(post.backgroundId) ? post.backgroundId : (legacyPostBackgrounds[String(post._id)] || DEFAULT_IJAMBO_BACKGROUND_ID),
+    backgroundId: backgroundIds.has(post.backgroundId) ? post.backgroundId : DEFAULT_IJAMBO_BACKGROUND_ID,
     layers: post.layers || [], text: post.text, reference: post.reference || "", caption: post.caption || "", tags: post.tags || [],
-    audio: audio ? { id: String(audio._id), title: audio.title, artist: audio.artist, tags: audio.tags || [], coverUrl: audio.coverUrl || "", audioUrl: audio.audioUrl, duration: audio.duration, waveform: audio.waveform || [] } : null,
-    audioId: post.audioId ? String(post.audioId) : null, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || 0,
-    likes: likeCount, likedByMe, publishedAt: post.publishedAt || post.createdAt,
+    audio: audio ? { id: String(audio._id), title: audio.title, artist: audio.artist, tags: audio.tags || [], genre: audio.genre || "", moods: audio.moods || [], suggestedStart: audio.suggestedStart || 0, coverUrl: audio.coverUrl || "", audioUrl: audio.audioUrl, duration: audio.duration, waveform: audio.waveform || [] } : null,
+    audioId: post.audioId ? String(post.audioId) : null, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || 0, audioDisplay: post.audioDisplay || "chip",
+    likes: likeCount, likedByMe, publishedAt: post.publishedAt || post.createdAt, updatedAt: post.updatedAt || post.publishedAt || post.createdAt,
   };
 }
 async function countsFor(posts: any[], userId?: string) {
@@ -81,27 +103,12 @@ router.get("/", async (req, res) => {
   try {
     const page = Math.max(1, Math.min(100_000, Number(req.query.page) || 1));
     const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 10));
-    let total = await IjamboPost.countDocuments();
-    if (total === 0) {
-      const legacy = [
-        { _id: "zaburi-23-1", backgroundId: "legacy-01", text: "Uhoraho ni we mushumba wanjye, sinzakena.", reference: "ZABURI 23:1", caption: "Even in the valley, He walks with you. Rest in that today.", tags: ["Amahoro", "Zaburi"] },
-        { _id: "zaburi-119-105", backgroundId: "legacy-02", text: "Ijambo ryawe ni itara ry’ibirenge byanjye.", reference: "ZABURI 119:105", caption: "A lamp does not shout. It simply shows the next step.", tags: ["Umucyo", "Ijambo"] },
-        { _id: "yohani-8-12", backgroundId: "legacy-03", text: "Ndi umucyo w’isi; unkurikira ntazagenda mu mwijima.", reference: "YOHANI 8:12", caption: "Begin the day facing the light.", tags: ["Igitondo", "Umucyo"] },
-        { _id: "zaburi-27-14", backgroundId: "legacy-05", text: "Wiringire Uhoraho, ukomere ubutwari.", reference: "ZABURI 27:14", caption: "Waiting is not wasted when you wait on Him.", tags: ["Kwizera", "Ubutwari"] },
-        { _id: "matayo-11-28", backgroundId: "legacy-04", text: "Mwebwe mwese abaruha n’abahetamye munsange, nzabaruhura.", reference: "MATAYO 11:28", caption: "Lay it down tonight. He is already carrying it.", tags: ["Ikiruhuko", "Ijoro"] },
-        { _id: "isaya-41-10", backgroundId: "legacy-01", text: "Witinya, kuko ndi kumwe nawe.", reference: "ISAYA 41:10", caption: "Fear is loud, but His promise is louder.", tags: ["Humura", "Isezerano"] },
-      ];
-      const seedAdmin = await User.findOne({ platformRole: "system_admin", accountStatus: "active" }).select("_id displayName email").lean();
-      if (seedAdmin && isAllowlistedSystemAdminEmail(seedAdmin.email)) {
-        await IjamboPost.insertMany(legacy.map((item, index) => ({ ...item, creator: seedAdmin._id, creatorName: seedAdmin.displayName, publishedAt: new Date(Date.now() - index * 1000) })), { ordered: false }).catch(() => undefined);
-      }
-      total = await IjamboPost.countDocuments();
-    }
+    const total = await IjamboPost.countDocuments();
     const posts = await IjamboPost.find({}).sort({ publishedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean();
     const userId = req.auth && !req.auth.isGuest ? req.auth.userId : undefined;
     const [{ counts, liked }] = await Promise.all([countsFor(posts, userId)]);
     const audioIds = posts.map((post: any) => post.audioId).filter(Boolean);
-    const audioRows = audioIds.length ? await IjamboAudio.find({ _id: { $in: audioIds } }).select("title artist audioUrl duration waveform").lean() : [];
+    const audioRows = audioIds.length ? await IjamboAudio.find({ _id: { $in: audioIds } }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : [];
     const audioMap = new Map(audioRows.map((audio: any) => [String(audio._id), audio]));
     return res.json({ posts: posts.map((post: any) => postJson(post, counts.get(String(post._id)) || 0, liked.has(String(post._id)), post.audioId ? audioMap.get(String(post.audioId)) : null)), pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
   } catch (error) {
@@ -118,7 +125,7 @@ router.get("/:id/share-data", async (req, res) => {
   if (!post) return res.status(404).json({ error: "Post not found." });
   const [likeCount, audio] = await Promise.all([
     IjamboLike.countDocuments({ post: post._id }),
-    post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist audioUrl duration waveform").lean() : null,
+    post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : null,
   ]);
   return res.json({ post: postJson(post, likeCount, false, audio) });
 });
@@ -133,7 +140,7 @@ router.get("/:id", async (req, res) => {
     const [likeCount, liked, audio] = await Promise.all([
       IjamboLike.countDocuments({ post: post._id }),
       userId ? IjamboLike.exists({ post: post._id, user: userId }) : null,
-      post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist audioUrl duration waveform").lean() : null,
+      post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : null,
     ]);
     return res.json({ post: postJson(post, likeCount, Boolean(liked), audio) });
   } catch { return res.status(503).json({ error: "This post could not be loaded." }); }
@@ -152,17 +159,18 @@ router.post("/", createLimiter, requireRegisteredAuth, requireCreator, async (re
     if (input.audioId) {
       audio = await IjamboAudio.findOne({ _id: input.audioId, active: true, deletedAt: null });
       if (!audio) return res.status(400).json({ error: "The selected audio track is no longer available." });
-      const start = input.audioStart ?? 0;
-      const end = input.audioEnd ?? Math.min(audio.duration, 15);
+      const start = input.audioStart ?? Math.min(audio.duration, audio.suggestedStart || 0);
+      const end = input.audioEnd ?? Math.min(audio.duration, start + 15);
       if (end <= start || end - start < 5 || end - start > 30 || end > audio.duration) return res.status(400).json({ error: "Choose a valid audio clip between 5 and 30 seconds." });
     }
     const [post] = await IjamboPost.create([{
       _id: new mongoose.Types.ObjectId().toString(), creator: req.auth!.userId, creatorName: user.displayName, backgroundId, layers: input.layers,
       text: input.text, reference: input.reference, caption: input.caption, tags: input.tags,
-      audioId: audio?._id || null, audioStart: input.audioStart ?? 0, audioEnd: input.audioEnd ?? (audio ? Math.min(audio.duration, 15) : 0),
+      audioId: audio?._id || null, audioStart: input.audioStart ?? (audio ? Math.min(audio.duration, audio.suggestedStart || 0) : 0), audioEnd: input.audioEnd ?? (audio ? Math.min(audio.duration, (audio.suggestedStart || 0) + 15) : 0), audioDisplay: input.audioDisplay || "chip",
     }]);
     if (!post) return res.status(500).json({ error: "The post could not be published." });
     if (audio) await IjamboAudio.updateOne({ _id: audio._id }, { $inc: { usageCount: 1 } });
+    warmIjamboShareImage(String(post._id), post.updatedAt);
     return res.status(201).json({ post: postJson(post.toObject(), 0, false, audio) });
   } catch (error) {
     console.error("[ijambo/create] failed", error instanceof Error ? error.message : "unknown");
@@ -206,17 +214,18 @@ router.patch("/:id", requireRegisteredAuth, requireCreator, async (req, res) => 
       const start = input.audioStart ?? post.audioStart; const end = input.audioEnd ?? post.audioEnd;
       if (end <= start || end - start < 5 || end - start > 30 || end > audio.duration) return res.status(400).json({ error: "Choose a valid audio clip between 5 and 30 seconds." });
     }
-    for (const field of ["backgroundId", "layers", "text", "reference", "caption", "tags", "audioStart", "audioEnd"] as const) {
+    for (const field of ["backgroundId", "layers", "text", "reference", "caption", "tags", "audioStart", "audioEnd", "audioDisplay"] as const) {
       if (input[field] !== undefined) (post as any)[field] = input[field];
     }
     post.updatedAt = new Date();
     await post.save();
+    warmIjamboShareImage(String(post._id), post.updatedAt);
     const nextAudioId = post.audioId ? String(post.audioId) : "";
     if (previousAudioId !== nextAudioId) {
       if (previousAudioId) await IjamboAudio.updateOne({ _id: previousAudioId, usageCount: { $gt: 0 } }, { $inc: { usageCount: -1 } });
       if (nextAudioId) await IjamboAudio.updateOne({ _id: nextAudioId }, { $inc: { usageCount: 1 } });
     }
-    const [likeCount, liked, audio] = await Promise.all([IjamboLike.countDocuments({ post: post._id }), IjamboLike.exists({ post: post._id, user: req.auth!.userId }), post.audioId ? IjamboAudio.findById(post.audioId).select("title artist audioUrl duration waveform").lean() : null]);
+    const [likeCount, liked, audio] = await Promise.all([IjamboLike.countDocuments({ post: post._id }), IjamboLike.exists({ post: post._id, user: req.auth!.userId }), post.audioId ? IjamboAudio.findById(post.audioId).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration waveform").lean() : null]);
     return res.json({ post: postJson(post.toObject(), likeCount, Boolean(liked), audio) });
   } catch (error) {
     console.error("[ijambo/update] failed", error instanceof Error ? error.message : "unknown");

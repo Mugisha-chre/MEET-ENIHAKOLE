@@ -454,6 +454,7 @@ router.delete("/users/:id", async (req, res) => {
       UserSession.deleteMany({ user: user._id }),
       // Cascade Ijambo likes on user deletion so post counts remain database-accurate.
       (await import("../models/IjamboLike.js")).IjamboLike.deleteMany({ user: user._id }),
+      (await import("../models/IjamboAudioFavorite.js")).IjamboAudioFavorite.deleteMany({ user: user._id }),
       // Deleting a creator removes their posts and likes attached to those posts; no orphaned like counts remain.
       (async () => {
         const { IjamboPost } = await import("../models/IjamboPost.js");

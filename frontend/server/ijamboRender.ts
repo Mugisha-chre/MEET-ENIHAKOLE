@@ -7,7 +7,8 @@ type TextLayer = {
 };
 type SharePost = {
   id: string; text?: string; reference?: string; caption?: string; backgroundId?: string;
-  layers?: TextLayer[]; creatorName?: string;
+  layers?: TextLayer[]; creatorName?: string; updatedAt?: string | Date;
+  audio?: { title?: string; artist?: string };
 };
 
 const WIDTH = 1080;
@@ -171,7 +172,7 @@ export async function fetchIjamboSharePost(id: string, _requestHost?: string): P
   const configuredApiUrl = (process.env.BACKEND_API_URL || process.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
   if (!configuredApiUrl) throw new Error("Set BACKEND_API_URL on the Vercel project to the Render API base URL.");
   const apiUrl = configuredApiUrl.endsWith("/api") ? configuredApiUrl : `${configuredApiUrl}/api`;
-  const response = await fetch(`${apiUrl}/ijambo/${encodeURIComponent(id)}/share-data`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(9000) });
+  const response = await fetch(`${apiUrl}/ijambo/${encodeURIComponent(id)}/share-data`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(4500) });
   if (!response.ok) return null;
   const data = await response.json() as { post?: SharePost };
   if (!data.post) return null;

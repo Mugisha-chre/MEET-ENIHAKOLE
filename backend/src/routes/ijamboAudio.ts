@@ -4,15 +4,22 @@ import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { optionalAuth, requireAuth, requireRegisteredAuth, requireSystemAdmin } from "../middleware/auth.js";
 import { IjamboAudio } from "../models/IjamboAudio.js";
+import { IjamboAudioFavorite } from "../models/IjamboAudioFavorite.js";
 
 const router = Router();
 router.use(optionalAuth);
 const searchLimiter = rateLimit({ windowMs: 60_000, limit: 45, standardHeaders: "draft-7", legacyHeaders: false });
 const uploadLimiter = rateLimit({ windowMs: 60_000, limit: 8, standardHeaders: "draft-7", legacyHeaders: false });
+const favoriteLimiter = rateLimit({ windowMs: 60_000, limit: 45, standardHeaders: "draft-7", legacyHeaders: false });
 const safeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const audioMetaSchema = z.object({
   title: z.string().trim().min(1).max(120), artist: z.string().trim().max(120).default(""),
   tags: z.array(z.string().trim().min(1).max(32)).max(12).default([]),
+  genre: z.string().trim().max(40).default(""),
+  moods: z.array(z.string().trim().min(1).max(32)).max(12).default([]),
+  isFeatured: z.boolean().default(false),
+  featuredOrder: z.number().int().min(0).max(10000).default(0),
+  suggestedStart: z.number().min(0).max(3600).default(0),
   coverUrl: z.string().trim().max(1000).refine((value) => !value || /^https:\/\//i.test(value), "Cover art must use HTTPS.").default(""),
   active: z.boolean().default(true),
 });
@@ -26,7 +33,7 @@ function detectAudioSignature(bytes: Buffer, extension: string): boolean {
   return false;
 }
 function safeTrack(track: any) {
-  return { id: String(track._id), title: track.title, artist: track.artist || "", tags: track.tags || [], coverUrl: track.coverUrl || "", audioUrl: track.audioUrl, duration: track.duration, waveform: track.waveform || [], usageCount: track.usageCount || 0, createdAt: track.createdAt };
+  return { id: String(track._id), title: track.title, artist: track.artist || "", tags: track.tags || [], genre: track.genre || "", moods: track.moods || [], isFeatured: Boolean(track.isFeatured), featuredOrder: track.featuredOrder || 0, suggestedStart: track.suggestedStart || 0, coverUrl: track.coverUrl || "", audioUrl: track.audioUrl, duration: track.duration, waveform: track.waveform || [], usageCount: track.usageCount || 0, createdAt: track.createdAt };
 }
 
 router.get("/", searchLimiter, async (req, res) => {
@@ -35,22 +42,41 @@ router.get("/", searchLimiter, async (req, res) => {
     const limit = Math.max(1, Math.min(30, Number(req.query.limit) || 20));
     const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 80) : "";
     const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 32) : "";
-    const sort: Record<string, 1 | -1> = req.query.sort === "popular"
-      ? { usageCount: -1, createdAt: -1 }
-      : { createdAt: -1, _id: -1 };
+    const genre = typeof req.query.genre === "string" ? req.query.genre.trim().slice(0, 40) : "";
+    const mood = typeof req.query.mood === "string" ? req.query.mood.trim().slice(0, 32) : "";
+    const favoritesOnly = req.query.favorites === "true";
+    if (favoritesOnly && (!req.auth || req.auth.isGuest)) return res.status(401).json({ error: "Sign in to view your starred tracks." });
     const filter: Record<string, any> = { active: true, deletedAt: null };
     if (search) {
       const escaped = safeRegex(search);
-      filter.$or = [{ title: { $regex: escaped, $options: "i" } }, { artist: { $regex: escaped, $options: "i" } }, { tags: { $regex: escaped, $options: "i" } }];
+      filter.$or = [{ title: { $regex: escaped, $options: "i" } }, { artist: { $regex: escaped, $options: "i" } }, { genre: { $regex: escaped, $options: "i" } }, { moods: { $regex: escaped, $options: "i" } }, { tags: { $regex: escaped, $options: "i" } }];
     }
     if (category) filter.tags = { $regex: `^${safeRegex(category)}$`, $options: "i" };
-    const [tracks, total, popular, recent] = await Promise.all([
-      IjamboAudio.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).select("title artist tags coverUrl audioUrl duration waveform usageCount createdAt").lean(),
+    if (genre) filter.genre = { $regex: `^${safeRegex(genre)}$`, $options: "i" };
+    if (mood) filter.moods = { $regex: `^${safeRegex(mood)}$`, $options: "i" };
+    if (favoritesOnly) {
+      const favorites = await IjamboAudioFavorite.find({ user: req.auth!.userId }).select("audio").lean();
+      filter._id = { $in: favorites.map((favorite: any) => favorite.audio) };
+    }
+    const sort: Record<string, 1 | -1> = req.query.sort === "popular"
+      ? { usageCount: -1, createdAt: -1 }
+      : { createdAt: -1, _id: -1 };
+    const [tracks, total, popular, recent, featured] = await Promise.all([
+      IjamboAudio.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).select("title artist tags genre moods isFeatured featuredOrder suggestedStart coverUrl audioUrl duration waveform usageCount createdAt").lean(),
       IjamboAudio.countDocuments(filter),
-      page === 1 && !search && !category ? IjamboAudio.find({ active: true, deletedAt: null }).sort({ usageCount: -1, createdAt: -1 }).limit(6).select("title artist tags coverUrl audioUrl duration waveform usageCount createdAt").lean() : Promise.resolve([]),
-      page === 1 && !search && !category ? IjamboAudio.find({ active: true, deletedAt: null }).sort({ createdAt: -1 }).limit(6).select("title artist tags coverUrl audioUrl duration waveform usageCount createdAt").lean() : Promise.resolve([]),
+      page === 1 && !search && !category && !genre && !mood && !favoritesOnly ? IjamboAudio.find({ active: true, deletedAt: null }).sort({ usageCount: -1, createdAt: -1 }).limit(6).select("title artist tags genre moods isFeatured featuredOrder suggestedStart coverUrl audioUrl duration waveform usageCount createdAt").lean() : Promise.resolve([]),
+      page === 1 && !search && !category && !genre && !mood && !favoritesOnly ? IjamboAudio.find({ active: true, deletedAt: null }).sort({ createdAt: -1 }).limit(6).select("title artist tags genre moods isFeatured featuredOrder suggestedStart coverUrl audioUrl duration waveform usageCount createdAt").lean() : Promise.resolve([]),
+      page === 1 && !search && !category && !genre && !mood && !favoritesOnly ? IjamboAudio.find({ active: true, deletedAt: null, isFeatured: true }).sort({ featuredOrder: 1, createdAt: -1 }).limit(8).select("title artist tags genre moods isFeatured featuredOrder suggestedStart coverUrl audioUrl duration waveform usageCount createdAt").lean() : Promise.resolve([]),
     ]);
-    return res.json({ tracks: tracks.map(safeTrack), popular: popular.map(safeTrack), recent: recent.map(safeTrack), pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
+    const ids = [...tracks, ...popular, ...recent, ...featured].map((track: any) => track._id);
+    const starred = req.auth && !req.auth.isGuest && ids.length ? await IjamboAudioFavorite.find({ user: req.auth.userId, audio: { $in: ids } }).select("audio").lean() : [];
+    const starredIds = new Set(starred.map((item: any) => String(item.audio)));
+    const withFavorite = (items: any[]) => items.map((track: any) => ({ ...safeTrack(track), isStarred: starredIds.has(String(track._id)) }));
+    const [genres, moods] = page === 1 && !search && !favoritesOnly ? await Promise.all([
+      IjamboAudio.distinct("genre", { active: true, deletedAt: null, genre: { $ne: "" } }),
+      IjamboAudio.distinct("moods", { active: true, deletedAt: null }),
+    ]) : [[], []];
+    return res.json({ tracks: withFavorite(tracks), popular: withFavorite(popular), recent: withFavorite(recent), featured: withFavorite(featured), genres, moods, pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
   } catch (error) {
     console.error("[ijambo-audio/search] failed", error instanceof Error ? error.message : "unknown");
     return res.status(503).json({ error: "The audio library could not be loaded." });
@@ -59,7 +85,7 @@ router.get("/", searchLimiter, async (req, res) => {
 
 router.get("/manage", requireAuth, requireRegisteredAuth, requireSystemAdmin, async (_req, res) => {
   try {
-    const tracks = await IjamboAudio.find({}).sort({ createdAt: -1 }).limit(100).select("title artist tags coverUrl audioUrl duration waveform usageCount active deletedAt createdAt").lean();
+    const tracks = await IjamboAudio.find({}).sort({ createdAt: -1 }).limit(100).select("title artist tags genre moods isFeatured featuredOrder suggestedStart coverUrl audioUrl duration waveform usageCount active deletedAt createdAt").lean();
     return res.json({ tracks: tracks.map((track: any) => ({ ...safeTrack(track), active: Boolean(track.active), deleted: Boolean(track.deletedAt) })) });
   } catch { return res.status(503).json({ error: "The audio library could not be loaded." }); }
 });
@@ -100,12 +126,31 @@ router.post("/", uploadLimiter, requireAuth, requireRegisteredAuth, requireSyste
     }
     // Cloudinary stores the source in durable media storage and generates a compressed MP3 derivative on delivery.
     const playableUrl = result.secure_url.replace("/video/upload/", "/video/upload/ac_mp3,br_128k/").replace(/\.(mp3|m4a|wav|ogg)(?=($|\?))/i, ".mp3");
-    const track = await IjamboAudio.create({ ...parsed.data, audioUrl: playableUrl, cloudinaryPublicId: result.public_id, mimeType: "audio/mpeg", duration: Math.round(Number(result.duration) * 100) / 100, waveform });
+    const track = await IjamboAudio.create({ ...parsed.data, suggestedStart: Math.min(parsed.data.suggestedStart, Math.max(0, Number(result.duration) - 5)), audioUrl: playableUrl, cloudinaryPublicId: result.public_id, mimeType: "audio/mpeg", duration: Math.round(Number(result.duration) * 100) / 100, waveform });
     return res.status(201).json({ track: safeTrack(track.toObject()) });
   } catch (error) {
     console.error("[ijambo-audio/upload] failed", error instanceof Error ? error.message : "unknown");
     return res.status(502).json({ error: "The audio upload did not complete." });
   }
+});
+
+router.post("/:id/favorite", favoriteLimiter, requireAuth, requireRegisteredAuth, async (req, res) => {
+  if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(404).json({ error: "Audio track not found." });
+  try {
+    const track = await IjamboAudio.findOne({ _id: req.params.id, active: true, deletedAt: null }).select("_id").lean();
+    if (!track) return res.status(404).json({ error: "Audio track not found." });
+    try { await IjamboAudioFavorite.updateOne({ audio: track._id, user: req.auth!.userId }, { $setOnInsert: { audio: track._id, user: req.auth!.userId } }, { upsert: true }); }
+    catch (error) { if ((error as { code?: number }).code !== 11000) throw error; }
+    return res.json({ isStarred: true });
+  } catch { return res.status(500).json({ error: "Could not star this track." }); }
+});
+
+router.delete("/:id/favorite", favoriteLimiter, requireAuth, requireRegisteredAuth, async (req, res) => {
+  if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(404).json({ error: "Audio track not found." });
+  try {
+    await IjamboAudioFavorite.deleteOne({ audio: req.params.id, user: req.auth!.userId });
+    return res.json({ isStarred: false });
+  } catch { return res.status(500).json({ error: "Could not unstar this track." }); }
 });
 
 router.patch("/:id", requireAuth, requireRegisteredAuth, requireSystemAdmin, async (req, res) => {

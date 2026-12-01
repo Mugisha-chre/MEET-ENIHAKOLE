@@ -15,7 +15,7 @@ export default async function handler(req: Request, res: Response) {
     const png = renderIjamboPng(result.post);
     res.setHeader("Content-Type", "image/png");
     res.setHeader("Content-Length", String(png.length));
-    res.setHeader("Cache-Control", "public, s-maxage=86400, stale-while-revalidate=604800");
+    res.setHeader("Cache-Control", "public, max-age=0, s-maxage=31536000, stale-while-revalidate=604800");
     return res.status(200).send(png);
   } catch (error) {
     console.error("[ijambo-image] render failed", error instanceof Error ? error.message : "unknown");

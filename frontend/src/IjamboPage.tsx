@@ -1,13 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Bookmark, Heart, Menu, Pencil, Share2, Trash2 } from "lucide-react";
-import { IJAMBO_POSTS, type IjamboPost } from "./ijamboPosts";
+import type { IjamboPost } from "./ijamboPosts";
+import { ijamboAudioEngine, type IjamboAudioStatus } from "./ijamboAudioEngine";
 import { api, getRegisteredAuthToken } from "./api";
 import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
-import { IjamboStudio } from "./IjamboStudio";
+const IjamboStudio = lazy(() => import("./IjamboStudio").then((module) => ({ default: module.IjamboStudio })));
 import { LEGACY_BACKGROUND_BY_THEME, resolveIjamboBackground } from "../shared/ijamboBackgrounds";
 
 const SAVES_KEY = "ijambo-saves";
-const SOUND_KEY = "ijambo-sound";
+const MUTED_KEY = "ijambo-audio-muted";
 
 // Phone status-bar colour for each card style (the colour at the very top of that card), so the bar blends into the card and changes as you swipe.
 const BAR_COLORS: Record<string, string> = { burgundy: "#912647", cream: "#fbf7f3", sunrise: "#1c1933", midnight: "#1d1a4b", royal: "#17236b", end: "#280e1a" };
@@ -21,228 +22,34 @@ function toast(message: string) { window.dispatchEvent(new CustomEvent("meet-toa
 function normalizeIjamboPost(item: any): IjamboPost {
   const background = resolveIjamboBackground(item.backgroundId);
   const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom";
-  return { ...item, theme, mood: 0, likes: Math.max(0, Number(item.likes) || 0), likedByMe: Boolean(item.likedByMe), audio: item.audio || null } as IjamboPost;
+  return { ...item, theme, likes: Math.max(0, Number(item.likes) || 0), likedByMe: Boolean(item.likedByMe), audio: item.audio || null } as IjamboPost;
 }
 
-/* ───────── Background sound: a soft ambient pad generated on the device (no audio files to download). Each post has a "mood" that glides the chord. ───────── */
-const MOODS: number[][] = [
-  [130.81, 196.0, 261.63, 329.63], // C
-  [110.0, 164.81, 220.0, 261.63],  // Am
-  [87.31, 130.81, 174.61, 220.0],  // F
-  [98.0, 146.83, 196.0, 246.94],   // G
-];
-
-interface AmbientEngine { ctx: AudioContext; setMood: (mood: number) => void; start: () => Promise<boolean>; stop: () => void; close: () => void; }
-
-function createAmbientEngine(): AmbientEngine | null {
-  const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AC) return null;
-  const ctx = new AC();
-  const master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
-  const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 820; filter.Q.value = 0.5; filter.connect(master);
-  const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07;
-  const lfoDepth = ctx.createGain(); lfoDepth.gain.value = 260; lfo.connect(lfoDepth); lfoDepth.connect(filter.frequency); lfo.start();
-  const swell = ctx.createOscillator(); swell.frequency.value = 0.11;
-  const swellDepth = ctx.createGain(); swellDepth.gain.value = 0.06; swell.connect(swellDepth); swellDepth.connect(master.gain); swell.start();
-  const voices = MOODS[0].map((freq, i) => {
-    const a = ctx.createOscillator(); a.type = "sine"; a.frequency.value = freq;
-    const b = ctx.createOscillator(); b.type = "triangle"; b.frequency.value = freq; b.detune.value = i % 2 ? 7 : -7;
-    const gain = ctx.createGain(); gain.gain.value = i === 0 ? 0.3 : 0.2;
-    a.connect(gain); b.connect(gain); gain.connect(filter); a.start(); b.start();
-    return { a, b };
-  });
-  let target = 0;
-  return {
-    ctx,
-    setMood(mood) {
-      const chord = MOODS[mood % MOODS.length];
-      voices.forEach((voice, i) => { voice.a.frequency.setTargetAtTime(chord[i], ctx.currentTime, 1.4); voice.b.frequency.setTargetAtTime(chord[i], ctx.currentTime, 1.4); });
-    },
-    async start() {
-      try { if (ctx.state !== "running") await ctx.resume(); } catch { /* needs a tap first */ }
-      if (ctx.state !== "running") return false;
-      target = 0.34; master.gain.setTargetAtTime(target, ctx.currentTime, 0.9); return true;
-    },
-    stop() { target = 0; master.gain.setTargetAtTime(0, ctx.currentTime, 0.35); },
-    close() { master.gain.setTargetAtTime(0, ctx.currentTime, 0.2); window.setTimeout(() => { try { lfo.stop(); swell.stop(); voices.forEach((v) => { v.a.stop(); v.b.stop(); }); void ctx.close(); } catch { /* already closed */ } }, 500); },
-  };
-}
-
-function useAmbientSound(mood: number, enabled = true) {
-  const [wanted, setWanted] = useState(() => { try { return localStorage.getItem(SOUND_KEY) !== "off"; } catch { return true; } });
-  const [playing, setPlaying] = useState(false);
-  const engineRef = useRef<AmbientEngine | null>(null);
-  const moodRef = useRef(mood); moodRef.current = mood;
-
-  const ensureEngine = useCallback(() => {
-    if (!engineRef.current) { engineRef.current = createAmbientEngine(); engineRef.current?.setMood(moodRef.current); }
-    return engineRef.current;
-  }, []);
-
-  const tryStart = useCallback(async () => {
-    const engine = ensureEngine();
-    if (!engine) return false;
-    engine.setMood(moodRef.current);
-    const ok = await engine.start();
-    setPlaying(ok);
-    return ok;
-  }, [ensureEngine]);
-
+function usePostClipAudio(track: IjamboPost["audio"], audioStart = 0, audioEnd = 0, enabled = true) {
+  const [status, setStatus] = useState<IjamboAudioStatus>({ playing: false, blocked: false, currentTime: 0, url: "" });
+  useEffect(() => ijamboAudioEngine.subscribe(setStatus), []);
   useEffect(() => {
-    if (!enabled || !wanted) { engineRef.current?.stop(); setPlaying(false); return; }
-    let cancelled = false;
-    let unlock: (() => void) | null = null;
-    void tryStart().then((ok) => {
-      if (ok || cancelled) return;
-      // Browsers only allow sound after a touch/click; start on the very first one.
-      unlock = () => { void tryStart(); cleanup(); };
-      const cleanup = () => { ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!)); unlock = null; };
-      ["pointerdown", "touchend", "keydown"].forEach((name) => document.addEventListener(name, unlock!, { passive: true }));
-    });
-    return () => { cancelled = true; if (unlock) ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!)); };
-  }, [wanted, tryStart, enabled]);
-
-  useEffect(() => { engineRef.current?.setMood(mood); }, [mood]);
-
+    if (!enabled || !track?.audioUrl) { ijamboAudioEngine.stop(true); return; }
+    // The post card has already rendered by the time this effect attaches media.
+    void ijamboAudioEngine.play(track.audioUrl, audioStart, audioEnd, { loop: true });
+    return () => ijamboAudioEngine.pause();
+  }, [track?.id, track?.audioUrl, audioStart, audioEnd, enabled]);
   useEffect(() => {
     const onVisibility = () => {
-      const engine = engineRef.current; if (!engine) return;
-      if (document.hidden || !enabled) { engine.stop(); setPlaying(false); } else if (wanted) void tryStart();
+      if (document.hidden) ijamboAudioEngine.pause();
+      else if (enabled && track?.audioUrl) void ijamboAudioEngine.play(track.audioUrl, audioStart, audioEnd, { loop: true });
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [wanted, tryStart, enabled]);
-
-  useEffect(() => () => { engineRef.current?.close(); engineRef.current = null; }, []);
-
-  const toggle = useCallback(() => {
-    setWanted((current) => { const next = !current; try { localStorage.setItem(SOUND_KEY, next ? "on" : "off"); } catch { /* ignore */ } return next; });
-  }, []);
-  return { wanted, playing, toggle };
+  }, [track?.id, track?.audioUrl, audioStart, audioEnd, enabled]);
+  return status;
 }
 
-const ijamboAudioBytes = new Map<string, Promise<ArrayBuffer>>();
-function getIjamboAudioBytes(url: string): Promise<ArrayBuffer> {
-  let pending = ijamboAudioBytes.get(url);
-  if (!pending) {
-    pending = fetch(url, { mode: "cors", credentials: "omit" }).then(async (response) => {
-      if (!response.ok) throw new Error("Audio track unavailable");
-      return response.arrayBuffer();
-    }).catch((error) => { ijamboAudioBytes.delete(url); throw error; });
-    ijamboAudioBytes.set(url, pending);
-    while (ijamboAudioBytes.size > 2) ijamboAudioBytes.delete(ijamboAudioBytes.keys().next().value as string);
-  }
-  return pending.then((value) => value.slice(0));
-}
-
-function usePostClipAudio(track: IjamboPost["audio"], audioStart = 0, audioEnd = 0, wanted = true) {
-  const [playing, setPlaying] = useState(false);
-  useEffect(() => {
-    if (!wanted || !track?.audioUrl) { setPlaying(false); return; }
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) { setPlaying(false); return; }
-    let context: AudioContext | null = null;
-    let buffer: AudioBuffer | null = null;
-    let source: AudioBufferSourceNode | null = null;
-    let gain: GainNode | null = null;
-    let disposed = false;
-    let loading = false;
-    let started = false;
-    let shouldStartAfterLoad = false;
-    let unlock: (() => void) | null = null;
-    const start = async () => {
-      if (disposed || started || loading) return;
-      loading = true;
-      try {
-        context ||= new AudioContextClass();
-        if (context.state !== "running") await context.resume();
-        if (disposed) return;
-        if (context.state !== "running") {
-          if (!unlock) {
-            unlock = () => { void start(); if (unlock) { ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!)); unlock = null; } };
-            ["pointerdown", "touchend", "keydown"].forEach((name) => document.addEventListener(name, unlock!, { passive: true, once: true }));
-          }
-          return;
-        }
-        if (!buffer) buffer = await context.decodeAudioData(await getIjamboAudioBytes(track.audioUrl));
-        if (disposed || !buffer || !context || context.state !== "running") return;
-        const duration = buffer.duration;
-        const startAt = Math.max(0, Math.min(duration - 0.1, Number(audioStart) || 0));
-        const endAt = Math.max(startAt + 0.1, Math.min(duration, Number(audioEnd) > startAt ? Number(audioEnd) : duration));
-        // Prepare a 45ms overlap from the clip tail into its head so the loop seam does not click.
-        const sampleRate = buffer.sampleRate;
-        const firstSample = Math.floor(startAt * sampleRate);
-        const lastSample = Math.max(firstSample + 2, Math.floor(endAt * sampleRate));
-        const sampleCount = lastSample - firstSample;
-        const crossfadeSamples = Math.max(1, Math.min(Math.floor(sampleRate * 0.045), Math.floor(sampleCount / 4)));
-        const loopBuffer = context.createBuffer(buffer.numberOfChannels, Math.max(2, sampleCount - crossfadeSamples), sampleRate);
-        for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
-          const sourceSamples = buffer.getChannelData(channel);
-          const outputSamples = loopBuffer.getChannelData(channel);
-          const middleStart = firstSample + crossfadeSamples;
-          const middleEnd = lastSample - crossfadeSamples;
-          const middle = sourceSamples.subarray(middleStart, middleEnd);
-          outputSamples.set(middle.subarray(0, outputSamples.length - crossfadeSamples), 0);
-          const mixStart = Math.max(0, outputSamples.length - crossfadeSamples);
-          for (let sample = 0; sample < crossfadeSamples && mixStart + sample < outputSamples.length; sample += 1) {
-            const blend = (sample + 1) / crossfadeSamples;
-            const tail = sourceSamples[lastSample - crossfadeSamples + sample] || 0;
-            const head = sourceSamples[firstSample + sample] || 0;
-            outputSamples[mixStart + sample] = tail * (1 - blend) + head * blend;
-          }
-        }
-        source = context.createBufferSource();
-        source.buffer = loopBuffer;
-        source.loop = true;
-        source.loopStart = 0;
-        source.loopEnd = loopBuffer.duration;
-        gain = context.createGain();
-        gain.gain.setValueAtTime(0.0001, context.currentTime);
-        gain.gain.linearRampToValueAtTime(0.27, context.currentTime + 0.22);
-        source.connect(gain);
-        gain.connect(context.destination);
-        source.start(0);
-        started = true;
-        setPlaying(true);
-      } catch {
-        // Audio URLs can be cross-origin or playback can be blocked until the next user gesture.
-        if (!disposed && !unlock) {
-          unlock = () => { void start(); if (unlock) { ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!)); unlock = null; } };
-          ["pointerdown", "touchend", "keydown"].forEach((name) => document.addEventListener(name, unlock!, { passive: true, once: true }));
-        }
-      } finally {
-        loading = false;
-        if (shouldStartAfterLoad && !disposed && !document.hidden && !started) { shouldStartAfterLoad = false; void start(); }
-      }
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        try { gain?.gain.setTargetAtTime(0.0001, context?.currentTime ?? 0, 0.04); source?.stop(); } catch { /* already stopped */ }
-        source?.disconnect(); gain?.disconnect(); source = null; gain = null; started = false; setPlaying(false);
-        if (context && context.state !== "closed") void context.close().catch(() => undefined);
-        context = null;
-      } else if (loading) shouldStartAfterLoad = true;
-      else void start();
-    };
-    void start();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      disposed = true;
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (unlock) ["pointerdown", "touchend", "keydown"].forEach((name) => document.removeEventListener(name, unlock!));
-      try { gain?.gain.setTargetAtTime(0.0001, context?.currentTime ?? 0, 0.04); source?.stop(); } catch { /* already stopped */ }
-      source?.disconnect(); gain?.disconnect();
-      if (context && context.state !== "closed") void context.close().catch(() => undefined);
-    };
-  }, [track?.id, track?.audioUrl, audioStart, audioEnd, wanted]);
-  return playing;
-}
-
-function SoundButton({ wanted, playing, onToggle }: { wanted: boolean; playing: boolean; onToggle: () => void }) {
+function SoundButton({ wanted, playing, blocked, onToggle }: { wanted: boolean; playing: boolean; blocked: boolean; onToggle: () => void }) {
   return (
-    <button type="button" className={`ij-sound ${playing ? "ij-sound-on" : ""} ${!wanted ? "ij-sound-off" : ""}`} onClick={onToggle} aria-pressed={wanted} aria-label={wanted ? "Turn background sound off" : "Turn background sound on"} title={wanted ? "Background sound on" : "Background sound off"}>
+    <button type="button" className={`ij-sound ${playing ? "ij-sound-on" : ""} ${!wanted ? "ij-sound-off" : ""}`} onClick={onToggle} aria-pressed={wanted} aria-label={blocked ? "Tap to start Ijambo music" : wanted ? "Mute Ijambo music" : "Tap to unmute Ijambo music"} title={blocked ? "Tap to enable music" : wanted ? "Music on" : "Music muted"}>
       <span className="ij-eq" aria-hidden="true"><i/><i/><i/><i/></span>
-      {!wanted && <span className="ij-sound-slash" aria-hidden="true"/>}
+      {(!wanted || blocked) && <span className="ij-sound-slash" aria-hidden="true"/>}
     </button>
   );
 }
@@ -274,6 +81,7 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
         <div className="ij-ref"><span>{post.reference}</span></div>
       </div>}
+      {post.audio && post.audioDisplay !== "none" && <div className={`ij-published-music ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`}><span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}
       {manageable && <div className="ij-owner-tools"><button type="button" onClick={(event) => { event.stopPropagation(); onEdit(post); }} aria-label="Edit this post"><Pencil size={15}/> Edit</button><button type="button" onClick={(event) => { event.stopPropagation(); onDelete(post); }} aria-label="Delete this post"><Trash2 size={15}/> Delete</button></div>}
       <div className="ij-rail">
         <button type="button" className={`ij-action ${liked ? "ij-action-on ij-action-like" : ""}`} onClick={() => onLike(post.id)} aria-pressed={liked} aria-label={liked ? "Remove like" : "Like"}><i><Heart size={24} fill={liked ? "currentColor" : "none"}/></i><b>{compact(post.likes || 0)}</b></button>
@@ -291,7 +99,7 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
 });
 
 function IjamboPageInner() {
-  const [posts, setPosts] = useState<IjamboPost[]>(IJAMBO_POSTS);
+  const [posts, setPosts] = useState<IjamboPost[]>([]);
   const [saved, setSaved] = useState<string[]>(() => readList(SAVES_KEY));
   const [initialTargetId] = useState(() => {
     const safeDecode = (value: string) => { try { return decodeURIComponent(value); } catch { return value; } };
@@ -300,10 +108,7 @@ function IjamboPageInner() {
     const remembered = (() => { try { return localStorage.getItem("ijambo-last-viewed") || ""; } catch { return ""; } })();
     return pathId || hashId || remembered;
   });
-  const [active, setActive] = useState(() => {
-    const found = initialTargetId ? IJAMBO_POSTS.findIndex((post) => post.id === initialTargetId) : -1;
-    return found >= 0 ? found : 0;
-  });
+  const [active, setActive] = useState(0);
   const [studioOpen, setStudioOpen] = useState(false);
   const [canCreate, setCanCreate] = useState(false);
   const [currentUserId, setCurrentUserId] = useState("");
@@ -317,9 +122,24 @@ function IjamboPageInner() {
   const feedRef = useRef<HTMLDivElement | null>(null);
   const activePost = posts[active];
   const activePostTrack = activePost?.audio || null;
-  const ambientSound = useAmbientSound(activePost?.mood ?? 0, !activePostTrack);
-  const clipPlaying = usePostClipAudio(activePostTrack, activePost?.audioStart, activePost?.audioEnd, ambientSound.wanted);
-  const sound = { ...ambientSound, playing: activePostTrack ? clipPlaying : ambientSound.playing };
+  const [soundWanted, setSoundWanted] = useState(() => { try { return localStorage.getItem(MUTED_KEY) !== "on"; } catch { return true; } });
+  const soundStatus = usePostClipAudio(activePostTrack, activePost?.audioStart, activePost?.audioEnd, soundWanted && !studioOpen && !editingPost);
+  const sound = { wanted: soundWanted, playing: soundStatus.playing, blocked: soundStatus.blocked };
+  const toggleSound = useCallback(() => {
+    if (soundWanted && soundStatus.blocked) {
+      void ijamboAudioEngine.unlock().then(() => {
+        if (activePostTrack?.audioUrl) void ijamboAudioEngine.play(activePostTrack.audioUrl, activePost?.audioStart, activePost?.audioEnd, { loop: true, muted: false });
+      });
+      return;
+    }
+    const next = !soundWanted;
+    setSoundWanted(next);
+    ijamboAudioEngine.setMuted(!next);
+    if (next) { void ijamboAudioEngine.unlock().then(() => { if (activePostTrack?.audioUrl) void ijamboAudioEngine.play(activePostTrack.audioUrl, activePost?.audioStart, activePost?.audioEnd, { loop: true, muted: false }); }); }
+    try { localStorage.setItem(MUTED_KEY, next ? "off" : "on"); } catch { /* storage unavailable */ }
+  }, [soundWanted, soundStatus.blocked, activePostTrack?.audioUrl, activePost?.audioStart, activePost?.audioEnd]);
+  useEffect(() => { ijamboAudioEngine.setMuted(!soundWanted); }, [soundWanted]);
+  useEffect(() => () => ijamboAudioEngine.stop(true), []);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -339,23 +159,17 @@ function IjamboPageInner() {
           } catch { /* A removed or invalid deep link falls back to the available feed. */ }
         }
         if (!alive) return;
-        if (normalized.length) {
-          setPosts(normalized);
-          if (!initialTargetId) setActive(Math.floor(Date.now() / 86_400_000) % normalized.length);
-        } else {
-          const legacyIndex = initialTargetId ? IJAMBO_POSTS.findIndex((post) => post.id === initialTargetId) : -1;
-          setPosts(IJAMBO_POSTS);
-          setActive(legacyIndex >= 0 ? legacyIndex : Math.floor(Date.now() / 86_400_000) % IJAMBO_POSTS.length);
-        }
+        setPosts(normalized);
+        if (normalized.length && !initialTargetId) setActive(Math.floor(Date.now() / 86_400_000) % normalized.length);
+        else if (!normalized.length) setActive(0);
         setFeedPage((result.pagination?.page || 1) + 1);
         setFeedHasMore((result.pagination?.page || 1) < (result.pagination?.totalPages || 1));
         setFeedError("");
       } catch (cause) {
         if (alive) {
           setFeedError(cause instanceof Error ? cause.message : "Ijambo could not load right now.");
-          setPosts(IJAMBO_POSTS);
-          const legacyIndex = initialTargetId ? IJAMBO_POSTS.findIndex((post) => post.id === initialTargetId) : -1;
-          setActive(legacyIndex >= 0 ? legacyIndex : Math.floor(Date.now() / 86_400_000) % IJAMBO_POSTS.length);
+          setPosts([]);
+          setActive(0);
           setFeedHasMore(false);
         }
       } finally { if (alive) setFeedLoaded(true); }
@@ -439,7 +253,7 @@ function IjamboPageInner() {
   useEffect(() => {
     const nextAudio = posts[active + 1]?.audio?.audioUrl;
     if (!nextAudio || typeof fetch !== "function") return;
-    void getIjamboAudioBytes(nextAudio).catch(() => undefined);
+    void ijamboAudioEngine.prefetch(nextAudio);
   }, [active, posts]);
 
   useEffect(() => {
@@ -449,7 +263,7 @@ function IjamboPageInner() {
   }, [posts, feedLoaded, initialTargetId]);
 
   useEffect(() => {
-    if (!feedLoaded) return;
+    if (!feedLoaded || posts.length === 0) return;
     const post = posts[active]; if (!post) return;
     try { localStorage.setItem("ijambo-last-viewed", post.id); } catch { /* ignore */ }
     const nextUrl = `/ijambo/${encodeURIComponent(post.id)}`;
@@ -495,7 +309,8 @@ function IjamboPageInner() {
   }, []);
   const share = useCallback(async (post: IjamboPost) => {
     const url = `${window.location.origin}/ijambo/${encodeURIComponent(post.id)}`;
-    const text = `“${post.text}” — ${post.reference}`;
+    const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
+    const text = `“${post.text}” — ${post.reference}${music}`;
     try {
       if (navigator.share) { await navigator.share({ title: "Ijambo · Ijambo ry’Imana", text, url }); return; }
       await navigator.clipboard.writeText(`${text}\n${url}`); toast("Verse link copied");
@@ -523,20 +338,21 @@ function IjamboPageInner() {
           {posts.map((post, index) => (
             <PostCard key={post.id} post={post} index={index} near={Math.abs(index - active) <= 1} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} manageable={Boolean(isAdmin || (currentUserId && post.creatorId === currentUserId))} onLike={toggleLike} onSave={toggleSave} onShare={share} onEdit={editPost} onDelete={deletePost}/>
           ))}
-          <article className="ij-card ij-theme-end" data-index={posts.length} data-load-more="true">
+          {posts.length > 0 && <article className="ij-card ij-theme-end" data-index={posts.length} data-load-more="true">
             <div className="ij-body ij-end">
-              <p className="ij-quote ij-q-lg">{feedHasMore ? "More words are waiting." : "Ijambo ry’Imana rirahari uyu munsi."}</p>
-              <p className="ij-end-note">{feedHasMore ? "Loading more posts…" : "That is all for today. Come back tomorrow for a new word."}</p>
+              <p className="ij-quote ij-q-lg">{feedHasMore ? "More words are waiting." : "You have reached the end."}</p>
+              <p className="ij-end-note">{feedHasMore ? "Loading more posts…" : "Come back when a new word is shared."}</p>
               <button type="button" className="ij-end-btn" onClick={() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })}>Back to the first word</button>
             </div>
-          </article>
+          </article>}
+          {feedLoaded && posts.length === 0 && <div className="ij-empty-state"><div className="ij-empty-mark">I</div><h2>{feedError ? "Ijambo is unavailable" : "No Ijambo posts yet"}</h2><p>{feedError ? "Check your connection and try again." : "The first word shared here will appear in this space."}</p>{canCreate && <button type="button" onClick={() => setStudioOpen(true)}>Create the first Ijambo</button>}</div>}
         </div>
         <button type="button" className="ij-menu" aria-label="Open menu" onClick={() => window.dispatchEvent(new CustomEvent("ijambo-menu"))}><Menu size={20}/></button>
-        <SoundButton wanted={sound.wanted} playing={sound.playing} onToggle={sound.toggle}/>
+        <SoundButton wanted={sound.wanted} playing={sound.playing} blocked={sound.blocked} onToggle={toggleSound}/>
         {canCreate && <button type="button" className="ij-create" onClick={() => setStudioOpen(true)} aria-label="Create an Ijambo post"><span>+</span></button>}
       </div>
-      {feedError && <span className="ij-feed-notice" role="status">Showing saved Ijambo content while the live feed is unavailable.</span>}
-      {(studioOpen || editingPost) && <IjamboStudio initialPost={editingPost} onClose={() => { setStudioOpen(false); setEditingPost(null); }} onPublished={(post) => { const background = resolveIjamboBackground(post.backgroundId); const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom"; const normalized = { ...post, theme, mood: 0 } as IjamboPost; setPosts((current) => current.some((item) => item.id === normalized.id) ? current.map((item) => item.id === normalized.id ? normalized : item) : [normalized, ...current]); if (!editingPost) setActive(0); setStudioOpen(false); setEditingPost(null); if (!editingPost) requestAnimationFrame(() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })); toast(editingPost ? "Your changes were saved." : "Your Ijambo post is now published."); }}/>} 
+      {feedError && <span className="ij-feed-notice" role="status">{feedError}</span>}
+      {(studioOpen || editingPost) && <Suspense fallback={<div className="ij-studio-loading">Opening the Ijambo creator…</div>}><IjamboStudio initialPost={editingPost} onClose={() => { setStudioOpen(false); setEditingPost(null); }} onPublished={(post) => { const background = resolveIjamboBackground(post.backgroundId); const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom"; const normalized = { ...post, theme } as IjamboPost; setPosts((current) => current.some((item) => item.id === normalized.id) ? current.map((item) => item.id === normalized.id ? normalized : item) : [normalized, ...current]); if (!editingPost) setActive(0); setStudioOpen(false); setEditingPost(null); if (!editingPost) requestAnimationFrame(() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })); toast(editingPost ? "Your changes were saved." : "Your Ijambo post is now published."); }}/></Suspense>} 
     </section>
   );
 }

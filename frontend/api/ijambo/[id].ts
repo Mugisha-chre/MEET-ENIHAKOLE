@@ -15,16 +15,27 @@ export default async function handler(req: Request, res: Response) {
     if (!result) return res.status(404).send("Post not found");
     const { post, appUrl } = result;
     const title = `${post.reference || "Ijambo"} · MEET ENIHAKOLE`;
-    const description = (post.caption || post.text || "A message from MEET ENIHAKOLE").slice(0, 240);
+    const music = post.audio ? ` · Music: ${post.audio.title || ""}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
+    const description = `${post.caption || post.text || "A message from MEET ENIHAKOLE"}${music}`.slice(0, 240);
     const url = `${appUrl}/ijambo/${encodeURIComponent(id)}`;
-    const image = `${appUrl}/api/ijambo-image/${encodeURIComponent(id)}`;
+    const versionValue = post.updatedAt ? new Date(post.updatedAt).getTime() : 0;
+    const version = Number.isFinite(versionValue) && versionValue > 0 ? String(versionValue) : "1";
+    const image = `${appUrl}/api/ijambo-image/${encodeURIComponent(id)}?v=${version}`;
     const safeTitle = html(title), safeDescription = html(description), safeUrl = html(url), safeImage = html(image);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader("Cache-Control", "public, s-maxage=90, stale-while-revalidate=300");
+    res.setHeader("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=300");
     res.setHeader("Vary", "User-Agent");
-    res.status(200).send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><meta name="description" content="${safeDescription}"><meta property="og:type" content="article"><meta property="og:site_name" content="MEET ENIHAKOLE"><meta property="og:title" content="${safeTitle}"><meta property="og:description" content="${safeDescription}"><meta property="og:url" content="${safeUrl}"><meta property="og:image" content="${safeImage}"><meta property="og:image:secure_url" content="${safeImage}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1080"><meta property="og:image:height" content="1350"><meta property="og:image:alt" content="${safeTitle}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${safeTitle}"><meta name="twitter:description" content="${safeDescription}"><meta name="twitter:image" content="${safeImage}"></head><body><main><h1>${safeTitle}</h1><p>${safeDescription}</p><a href="${safeUrl}">Open Ijambo</a></main></body></html>`);
+    res.status(200).send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><meta name="description" content="${safeDescription}"><meta property="og:type" content="article"><meta property="og:site_name" content="MEET ENIHAKOLE"><meta property="og:title" content="${safeTitle}"><meta property="og:description" content="${safeDescription}"><meta property="og:url" content="${safeUrl}"><meta property="og:image" content="${safeImage}"><meta property="og:image:secure_url" content="${safeImage}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1080"><meta property="og:image:height" content="1350"><meta property="og:image:alt" content="${safeTitle}"><link rel="canonical" href="${safeUrl}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${safeTitle}"><meta name="twitter:description" content="${safeDescription}"><meta name="twitter:image" content="${safeImage}"></head><body><main><h1>${safeTitle}</h1><p>${safeDescription}</p><a href="${safeUrl}">Open Ijambo</a></main></body></html>`);
   } catch (error) {
     console.error("[ijambo-share] preview render failed", error instanceof Error ? error.message : "unknown");
-    return res.status(503).send("This Ijambo preview is temporarily unavailable.");
+    const configured = (process.env.PUBLIC_SITE_URL || process.env.FRONTEND_APP_URL || "").trim().replace(/\/+$/, "");
+    const host = (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || "meet-enihakole.vercel.app").replace(/^https?:\/\//, "").split("/")[0];
+    const appUrl = /^https:\/\//i.test(configured) ? configured : `https://${host}`;
+    const title = "MEET ENIHAKOLE · Ijambo";
+    const description = "A word of faith shared by the MEET ENIHAKOLE community.";
+    const image = `${appUrl}/og-default.png`;
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=0, s-maxage=15, stale-while-revalidate=60");
+    return res.status(200).send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(title)}</title><meta name="description" content="${html(description)}"><meta property="og:type" content="website"><meta property="og:site_name" content="MEET ENIHAKOLE"><meta property="og:title" content="${html(title)}"><meta property="og:description" content="${html(description)}"><meta property="og:image" content="${html(image)}"><meta property="og:image:secure_url" content="${html(image)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${html(title)}"><meta name="twitter:description" content="${html(description)}"><meta name="twitter:image" content="${html(image)}"></head><body><main><h1>${html(title)}</h1><p>${html(description)}</p><a href="${html(`${appUrl}/ijambo/${encodeURIComponent(id)}`)}">Open Ijambo</a></main></body></html>`);
   }
 }
