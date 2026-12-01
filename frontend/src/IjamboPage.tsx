@@ -133,9 +133,9 @@ function CardArt({ theme }: { theme: IjamboPost["theme"] }) {
   return <div className="ij-art ij-art-glow" aria-hidden="true"><i className="ij-ring ij-ring-a"/><i className="ij-ring ij-ring-b"/><span className="ij-bigquote">“</span></div>;
 }
 
-interface PostCardProps { post: IjamboPost; index: number; total: number; liked: boolean; saved: boolean; first: boolean; onLike: (id: string, force?: boolean) => void; onSave: (id: string) => void; onShare: (post: IjamboPost) => void; }
+interface PostCardProps { post: IjamboPost; index: number; liked: boolean; saved: boolean; first: boolean; onLike: (id: string, force?: boolean) => void; onSave: (id: string) => void; onShare: (post: IjamboPost) => void; }
 
-const PostCard = memo(function PostCard({ post, index, total, liked, saved, first, onLike, onSave, onShare }: PostCardProps) {
+const PostCard = memo(function PostCard({ post, index, liked, saved, first, onLike, onSave, onShare }: PostCardProps) {
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
   const sizeClass = post.text.length <= 48 ? "ij-q-xl" : post.text.length <= 80 ? "ij-q-lg" : "ij-q-md";
@@ -151,7 +151,6 @@ const PostCard = memo(function PostCard({ post, index, total, liked, saved, firs
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
         <div className="ij-ref"><span>{post.reference}</span></div>
       </div>
-      <div className="ij-dots" aria-hidden="true">{Array.from({ length: total }, (_, i) => <s key={i} className={i === index ? "ij-dot-active" : ""}/>)}</div>
       <div className="ij-rail">
         <button type="button" className={`ij-action ${liked ? "ij-action-on ij-action-like" : ""}`} onClick={() => onLike(post.id)} aria-pressed={liked} aria-label={liked ? "Remove like" : "Like"}><i><Heart size={24} fill={liked ? "currentColor" : "none"}/></i><b>{compact(post.likes + (liked ? 1 : 0))}</b></button>
         <button type="button" className={`ij-action ${saved ? "ij-action-on" : ""}`} onClick={() => onSave(post.id)} aria-pressed={saved} aria-label={saved ? "Remove from saved" : "Save"}><i><Bookmark size={24} fill={saved ? "currentColor" : "none"}/></i><b>{saved ? "Saved" : "Save"}</b></button>
@@ -162,18 +161,53 @@ const PostCard = memo(function PostCard({ post, index, total, liked, saved, firs
         <div className="ij-tags">{post.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div>
       </div>
       {first && <div className="ij-swipe" aria-hidden="true"><span/>SWIPE UP</div>}
-      {burst > 0 && <span key={burst} className="ij-burst" aria-hidden="true"><Heart size={92} fill="currentColor"/></span>}
+      {burst > 0 && <span key={burst} className="ij-burst" aria-hidden="true"><Heart size={58} fill="currentColor"/></span>}
     </article>
   );
 });
 
-export function IjamboPage() {
+function IjamboPageInner() {
   const posts = IJAMBO_POSTS;
   const [liked, setLiked] = useState<string[]>(() => readList(LIKES_KEY));
   const [saved, setSaved] = useState<string[]>(() => readList(SAVES_KEY));
   const [active, setActive] = useState(0);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const sound = useAmbientSound(posts[active]?.mood ?? 0);
+  const [ready, setReady] = useState(false);
+
+  // Wait (briefly) for the verse font so text never visibly swaps after the page appears.
+  useEffect(() => {
+    let alive = true;
+    const done = () => { if (alive) requestAnimationFrame(() => setReady(true)); };
+    const timer = window.setTimeout(done, 1400);
+    try { void Promise.all([document.fonts.load("600 32px Lora"), document.fonts.load("700 12px Manrope")]).then(() => { window.clearTimeout(timer); done(); }, done); } catch { done(); }
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, []);
+
+  // Full screen on phones (hides the status bar). Browsers require a tap, so it switches on with the first touch; leaving the page exits it.
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
+    type FsEl = HTMLElement & { webkitRequestFullscreen?: () => void };
+    const doc = document as FsDoc; const el = document.documentElement as FsEl;
+    const isFs = () => Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (!(el.requestFullscreen || el.webkitRequestFullscreen)) return;
+    const events = ["pointerup", "touchend", "click"];
+    const detach = () => events.forEach((name) => document.removeEventListener(name, tryEnter));
+    function tryEnter() {
+      if (isFs()) { detach(); return; }
+      try {
+        const result = el.requestFullscreen ? el.requestFullscreen({ navigationUI: "hide" }) : (el.webkitRequestFullscreen?.(), undefined);
+        if (result) void result.then(detach, () => { /* not allowed on this gesture; try on the next tap */ });
+        else detach();
+      } catch { /* try again on the next tap */ }
+    }
+    events.forEach((name) => document.addEventListener(name, tryEnter, { passive: true }));
+    return () => {
+      detach();
+      try { if (doc.fullscreenElement) void doc.exitFullscreen(); else if (doc.webkitFullscreenElement) doc.webkitExitFullscreen?.(); } catch { /* already out */ }
+    };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -229,11 +263,11 @@ export function IjamboPage() {
   const style = { "--ij-count": posts.length } as CSSProperties;
 
   return (
-    <section className="ij-page" aria-label="Ijambo — Word of God" style={style}>
+    <section className={`ij-page ${ready ? "ij-ready" : ""}`} aria-label="Ijambo — Word of God" style={style}>
       <div className="ij-stage">
         <div className="ij-feed" ref={feedRef} tabIndex={0}>
           {posts.map((post, index) => (
-            <PostCard key={post.id} post={post} index={index} total={posts.length} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} onLike={toggleLike} onSave={toggleSave} onShare={share}/>
+            <PostCard key={post.id} post={post} index={index} liked={likedSet.has(post.id)} saved={savedSet.has(post.id)} first={index === 0} onLike={toggleLike} onSave={toggleSave} onShare={share}/>
           ))}
           <article className="ij-card ij-theme-end" data-index={posts.length}>
             <div className="ij-body ij-end">
@@ -249,3 +283,5 @@ export function IjamboPage() {
     </section>
   );
 }
+
+export const IjamboPage = memo(IjamboPageInner);
