@@ -35,7 +35,9 @@ router.get("/", searchLimiter, async (req, res) => {
     const limit = Math.max(1, Math.min(30, Number(req.query.limit) || 20));
     const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 80) : "";
     const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 32) : "";
-    const sort = req.query.sort === "popular" ? { usageCount: -1 as const, createdAt: -1 as const } : { createdAt: -1 as const, _id: -1 as const };
+    const sort: Record<string, 1 | -1> = req.query.sort === "popular"
+      ? { usageCount: -1, createdAt: -1 }
+      : { createdAt: -1, _id: -1 };
     const filter: Record<string, any> = { active: true, deletedAt: null };
     if (search) {
       const escaped = safeRegex(search);

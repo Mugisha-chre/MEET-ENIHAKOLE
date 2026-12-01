@@ -17,6 +17,10 @@ const legacyPostBackgrounds: Record<string, string> = {
   "zaburi-27-14": "legacy-05", "matayo-11-28": "legacy-04", "isaya-41-10": "legacy-01",
 };
 const isSafePostId = (value: string) => /^[a-zA-Z0-9_-]{2,100}$/.test(value);
+function getSafePostId(req: Request): string | null {
+  const value = req.params.id;
+  return typeof value === "string" && isSafePostId(value) ? value : null;
+}
 const createLimiter = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false });
 const likeLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false });
 const postParams = z.object({
@@ -108,8 +112,9 @@ router.get("/", async (req, res) => {
 
 // Public, compact payload used by the Vercel social-preview renderer; private user data is never returned.
 router.get("/:id/share-data", async (req, res) => {
-  if (!isSafePostId(req.params.id)) return res.status(404).json({ error: "Post not found." });
-  const post = await IjamboPost.findById(req.params.id).lean();
+  const postId = getSafePostId(req);
+  if (!postId) return res.status(404).json({ error: "Post not found." });
+  const post = await IjamboPost.findById(postId).lean();
   if (!post) return res.status(404).json({ error: "Post not found." });
   const [likeCount, audio] = await Promise.all([
     IjamboLike.countDocuments({ post: post._id }),
@@ -119,9 +124,10 @@ router.get("/:id/share-data", async (req, res) => {
 });
 
 router.get("/:id", async (req, res) => {
-  if (!isSafePostId(req.params.id)) return res.status(404).json({ error: "Post not found." });
+  const postId = getSafePostId(req);
+  if (!postId) return res.status(404).json({ error: "Post not found." });
   try {
-    const post = await IjamboPost.findById(req.params.id).lean();
+    const post = await IjamboPost.findById(postId).lean();
     if (!post) return res.status(404).json({ error: "Post not found." });
     const userId = req.auth && !req.auth.isGuest ? req.auth.userId : undefined;
     const [likeCount, liked, audio] = await Promise.all([
@@ -155,6 +161,7 @@ router.post("/", createLimiter, requireRegisteredAuth, requireCreator, async (re
       text: input.text, reference: input.reference, caption: input.caption, tags: input.tags,
       audioId: audio?._id || null, audioStart: input.audioStart ?? 0, audioEnd: input.audioEnd ?? (audio ? Math.min(audio.duration, 15) : 0),
     }]);
+    if (!post) return res.status(500).json({ error: "The post could not be published." });
     if (audio) await IjamboAudio.updateOne({ _id: audio._id }, { $inc: { usageCount: 1 } });
     return res.status(201).json({ post: postJson(post.toObject(), 0, false, audio) });
   } catch (error) {
@@ -164,11 +171,12 @@ router.post("/", createLimiter, requireRegisteredAuth, requireCreator, async (re
 });
 
 router.patch("/:id", requireRegisteredAuth, requireCreator, async (req, res) => {
-  if (!isSafePostId(req.params.id)) return res.status(404).json({ error: "Post not found." });
+  const postId = getSafePostId(req);
+  if (!postId) return res.status(404).json({ error: "Post not found." });
   const parsed = postParams.partial().safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Check the post content and selected background." });
   try {
-    const post = await IjamboPost.findById(req.params.id);
+    const post = await IjamboPost.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found." });
     if (String(post.creator) !== req.auth!.userId && !isAdmin(req)) return res.status(403).json({ error: "You can only edit your own posts." });
     const input = parsed.data;
@@ -217,9 +225,10 @@ router.patch("/:id", requireRegisteredAuth, requireCreator, async (req, res) => 
 });
 
 router.delete("/:id", requireRegisteredAuth, requireCreator, async (req, res) => {
-  if (!isSafePostId(req.params.id)) return res.status(404).json({ error: "Post not found." });
+  const postId = getSafePostId(req);
+  if (!postId) return res.status(404).json({ error: "Post not found." });
   try {
-    const post = await IjamboPost.findById(req.params.id);
+    const post = await IjamboPost.findById(postId);
     if (!post) return res.status(404).json({ error: "Post not found." });
     if (String(post.creator) !== req.auth!.userId && !isAdmin(req)) return res.status(403).json({ error: "You can only delete your own posts." });
     // Explicit cascade keeps like counts consistent and prevents orphaned (post,user) pairs.
@@ -231,9 +240,10 @@ router.delete("/:id", requireRegisteredAuth, requireCreator, async (req, res) =>
 });
 
 router.post("/:id/like", likeLimiter, requireRegisteredAuth, async (req, res) => {
-  if (!isSafePostId(req.params.id)) return res.status(404).json({ error: "Post not found." });
+  const postId = getSafePostId(req);
+  if (!postId) return res.status(404).json({ error: "Post not found." });
   try {
-    const post = await IjamboPost.findById(req.params.id).select("_id").lean();
+    const post = await IjamboPost.findById(postId).select("_id").lean();
     if (!post) return res.status(404).json({ error: "Post not found." });
     try { await IjamboLike.updateOne({ post: post._id, user: req.auth!.userId }, { $setOnInsert: { post: post._id, user: req.auth!.userId } }, { upsert: true }); }
     catch (error) { if ((error as { code?: number }).code !== 11000) throw error; }
@@ -243,9 +253,10 @@ router.post("/:id/like", likeLimiter, requireRegisteredAuth, async (req, res) =>
 });
 
 router.delete("/:id/like", likeLimiter, requireRegisteredAuth, async (req, res) => {
-  if (!isSafePostId(req.params.id)) return res.status(404).json({ error: "Post not found." });
+  const postId = getSafePostId(req);
+  if (!postId) return res.status(404).json({ error: "Post not found." });
   try {
-    const post = await IjamboPost.findById(req.params.id).select("_id").lean();
+    const post = await IjamboPost.findById(postId).select("_id").lean();
     if (!post) return res.status(404).json({ error: "Post not found." });
     await IjamboLike.deleteOne({ post: post._id, user: req.auth!.userId });
     const likeCount = await IjamboLike.countDocuments({ post: post._id });
