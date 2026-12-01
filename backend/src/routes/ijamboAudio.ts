@@ -15,6 +15,8 @@ const searchLimiter = rateLimit({ windowMs: 60_000, limit: 45, standardHeaders: 
 const uploadLimiter = rateLimit({ windowMs: 60_000, limit: 8, standardHeaders: "draft-7", legacyHeaders: false });
 const favoriteLimiter = rateLimit({ windowMs: 60_000, limit: 45, standardHeaders: "draft-7", legacyHeaders: false });
 const safeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const getRouteId = (value: string | string[] | undefined): string =>
+  typeof value === "string" ? value : Array.isArray(value) ? value[0] ?? "" : "";
 const audioMetaSchema = z.object({
   title: z.string().trim().min(1).max(120), artist: z.string().trim().max(120).default(""),
   tags: z.array(z.string().trim().min(1).max(32)).max(12).default([]),
@@ -125,10 +127,11 @@ router.get("/manage", requireAuth, requireRegisteredAuth, requireSystemAdmin, as
 });
 
 router.get("/:id", requireRegisteredAuth, async (req, res) => {
-  if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(404).json({ error: "Audio track not found." });
+  const id = getRouteId(req.params.id);
+  if (!/^[a-f\d]{24}$/i.test(id)) return res.status(404).json({ error: "Audio track not found." });
   try {
     // Retained hidden tracks remain readable to authorized creators so old posts can be edited without losing their waveform.
-    const track = await IjamboAudio.findById(req.params.id).select("title artist tags genre moods isFeatured featuredOrder suggestedStart coverUrl audioUrl duration waveform usageCount createdAt active deletedAt").lean();
+    const track = await IjamboAudio.findById(id).select("title artist tags genre moods isFeatured featuredOrder suggestedStart coverUrl audioUrl duration waveform usageCount createdAt active deletedAt").lean();
     if (!track) return res.status(404).json({ error: "Audio track not found." });
     if (!track.active || track.deletedAt) {
       const user = await User.findById(req.auth!.userId).select("email platformRole accountStatus canCreateIjambo").lean();
@@ -210,9 +213,10 @@ router.post("/", uploadLimiter, requireAuth, requireRegisteredAuth, requireSyste
 });
 
 router.post("/:id/favorite", favoriteLimiter, requireAuth, requireRegisteredAuth, async (req, res) => {
-  if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(404).json({ error: "Audio track not found." });
+  const id = getRouteId(req.params.id);
+  if (!/^[a-f\d]{24}$/i.test(id)) return res.status(404).json({ error: "Audio track not found." });
   try {
-    const track = await IjamboAudio.findOne({ _id: req.params.id, active: true, deletedAt: null }).select("_id").lean();
+    const track = await IjamboAudio.findOne({ _id: id, active: true, deletedAt: null }).select("_id").lean();
     if (!track) return res.status(404).json({ error: "Audio track not found." });
     try { await IjamboAudioFavorite.updateOne({ audio: track._id, user: req.auth!.userId }, { $setOnInsert: { audio: track._id, user: req.auth!.userId } }, { upsert: true }); }
     catch (error) { if ((error as { code?: number }).code !== 11000) throw error; }
@@ -221,27 +225,32 @@ router.post("/:id/favorite", favoriteLimiter, requireAuth, requireRegisteredAuth
 });
 
 router.delete("/:id/favorite", favoriteLimiter, requireAuth, requireRegisteredAuth, async (req, res) => {
-  if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(404).json({ error: "Audio track not found." });
+  const id = getRouteId(req.params.id);
+  if (!/^[a-f\d]{24}$/i.test(id)) return res.status(404).json({ error: "Audio track not found." });
   try {
-    await IjamboAudioFavorite.deleteOne({ audio: req.params.id, user: req.auth!.userId });
+    await IjamboAudioFavorite.deleteOne({ audio: id, user: req.auth!.userId });
     return res.json({ isStarred: false });
   } catch { return res.status(500).json({ error: "Could not unstar this track." }); }
 });
 
 router.patch("/:id", requireAuth, requireRegisteredAuth, requireSystemAdmin, async (req, res) => {
+  const id = getRouteId(req.params.id);
+  if (!/^[a-f\d]{24}$/i.test(id)) return res.status(404).json({ error: "Audio track not found." });
   const parsed = audioMetaSchema.partial().safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Check the track details." });
   try {
-    const track = await IjamboAudio.findByIdAndUpdate(req.params.id, { $set: parsed.data }, { new: true, runValidators: true });
+    const track = await IjamboAudio.findByIdAndUpdate(id, { $set: parsed.data }, { new: true, runValidators: true });
     if (!track || track.deletedAt) return res.status(404).json({ error: "Audio track not found." });
     return res.json({ track: safeTrack(track.toObject()) });
   } catch { return res.status(500).json({ error: "The track could not be updated." }); }
 });
 
 router.delete("/:id", requireAuth, requireRegisteredAuth, requireSystemAdmin, async (req, res) => {
+  const id = getRouteId(req.params.id);
+  if (!/^[a-f\d]{24}$/i.test(id)) return res.status(404).json({ error: "Audio track not found." });
   try {
     // Soft deletion intentionally retains the playable URL: existing published posts continue to work.
-    const track = await IjamboAudio.findByIdAndUpdate(req.params.id, { $set: { active: false, deletedAt: new Date() } }, { new: true });
+    const track = await IjamboAudio.findByIdAndUpdate(id, { $set: { active: false, deletedAt: new Date() } }, { new: true });
     if (!track) return res.status(404).json({ error: "Audio track not found." });
     return res.json({ success: true, existingPostsKeepAudio: true });
   } catch { return res.status(500).json({ error: "The track could not be removed." }); }

@@ -20,17 +20,6 @@ function draftFromPost(post: IjamboPost): EditorDraft {
   return { backgroundId: post.backgroundId || "legacy-01", layers: post.layers?.length ? clone(post.layers) : [fallbackLayer], text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip" };
 }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
-function likelyLowContrast(color: string, tone: "light" | "dark") {
-  const match = color.match(/^#([0-9a-f]{6})$/i);
-  if (!match) return true;
-  const raw = match[1]!;
-  const channel = (offset: number) => {
-    const value = parseInt(raw.slice(offset, offset + 2), 16) / 255;
-    return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
-  };
-  const luminance = .2126 * channel(0) + .7152 * channel(2) + .0722 * channel(4);
-  return tone === "light" ? luminance < .2 : luminance > .8;
-}
 function readDraft(): EditorDraft { try { const parsed = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null") as Partial<EditorDraft> | null; if (parsed && Array.isArray(parsed.layers) && typeof parsed.backgroundId === "string") return { ...defaultDraft(), ...parsed }; } catch { /* A damaged draft is safely ignored. */ } return defaultDraft(); }
 
 export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: () => void; onPublished: (post: IjamboPost) => void; initialPost?: IjamboPost | null }) {

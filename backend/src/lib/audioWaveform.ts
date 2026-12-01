@@ -33,7 +33,7 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
     let currentPeak = 0;
     let samplesInPeak = 0;
     let decodedBytes = 0;
-    let carry = Buffer.alloc(0);
+    let carry: Buffer = Buffer.alloc(0);
     let stderr = "";
     let settled = false;
     const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
@@ -51,7 +51,16 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
       }
     };
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    const stdout = child.stdout;
+    const stderrStream = child.stderr;
+    const stdin = child.stdin;
+    if (!stdout || !stderrStream || !stdin) {
+      child.kill("SIGKILL");
+      finish(new Error("FFmpeg streams could not be initialized."));
+      return;
+    }
+
+    stdout.on("data", (chunk: Buffer) => {
       decodedBytes += chunk.length;
       if (decodedBytes > MAX_PCM_BYTES) {
         child.kill("SIGKILL");
@@ -71,7 +80,7 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
         }
       }
     });
-    child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+    stderrStream.on("data", (chunk: Buffer) => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
     child.once("error", (error) => finish(new Error(`FFmpeg could not start: ${error.message}`)));
     child.once("close", (code) => {
       if (settled) return;
@@ -79,7 +88,7 @@ export function createAudioWaveformPeaks(source: Buffer, durationSeconds: number
       if (peaks.length < 16) return finish(new Error("Could not extract a usable waveform from this audio file."));
       finish();
     });
-    child.stdin.once("error", (error) => finish(new Error(`Audio could not be decoded: ${error.message}`)));
-    child.stdin.end(source);
+    stdin.once("error", (error) => finish(new Error(`Audio could not be decoded: ${error.message}`)));
+    stdin.end(source);
   });
 }
