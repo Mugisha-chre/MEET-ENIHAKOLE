@@ -32,7 +32,7 @@ const createMeetingSchema = z.object({
   thumbnailUrl: z.string().trim().max(2000).optional().default(""),
 });
 const joinSchema = z.object({ displayName: z.string().trim().min(2).max(80).optional() });
-const guestSchema = z.object({ displayName: z.string().trim().min(2).max(80) });
+const guestSchema = z.object({ displayName: z.string().trim().min(3).max(80) });
 const recordingConsentSchema = z.object({ recordingId: z.string().min(1).max(64), identity: z.string().trim().min(1).max(200), accepted: z.boolean() });
 const moderationSchema = z.object({
   identity: z.string().trim().min(1).max(200),
@@ -465,9 +465,9 @@ router.get("/:slug", async (req, res) => {
 
 router.post("/:slug/guest-session", async (req, res) => {
   const parsed = guestSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Enter your full name to continue as a guest." });
+  if (!parsed.success) return res.status(400).json({ error: "Enter your first and last name to continue as a guest." });
   const displayName = parsed.data.displayName.replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
-  if (displayName.length < 2) return res.status(400).json({ error: "Enter a name with at least 2 characters." });
+  if (displayName.split(" ").filter(Boolean).length < 2) return res.status(400).json({ error: "Please enter both your first and last name." });
   try {
     const meeting = await Meeting.findOne({ slug: req.params.slug }).select("slug status bannedGuestIds").lean();
     if (!meeting) return res.status(404).json({ error: "We could not find this meeting." });

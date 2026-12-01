@@ -130,10 +130,7 @@ function mountApp() {
       </BrowserRouter>
     </StrictMode>,
   );
-  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-    // Email activation must keep the real branded splash visible until the API has created the session.
-    if (window.location.pathname.replace(/\/+$/, "") !== "/auth/verify") (window as unknown as { __hideSplash?: () => void }).__hideSplash?.();
-  }));
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => (window as unknown as { __hideSplash?: () => void }).__hideSplash?.()));
 }
 const afterSplash = (window as unknown as { __splashAfterAnimation?: (callback: () => void) => void }).__splashAfterAnimation;
 if (afterSplash) afterSplash(mountApp); else mountApp();
