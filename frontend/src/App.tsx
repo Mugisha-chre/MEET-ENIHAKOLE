@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Fragment, createContext, memo, startTransition, useCallback, useId, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type FormEvent, type ReactNode, type TouchEvent as ReactTouchEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, Suspense, createContext, lazy, memo, startTransition, useCallback, useId, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type FormEvent, type ReactNode, type TouchEvent as ReactTouchEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { LiveKitRoom, ParticipantTile, RoomAudioRenderer, isTrackReference, useChat, useIsMuted, useLocalParticipant, useParticipants, useRoomContext, useTracks, VideoTrack, type TrackReference } from "@livekit/components-react";
 import { ConnectionQuality, ConnectionState, DisconnectReason, MediaDeviceFailure, ParticipantEvent, Room, RoomEvent, Track, VideoPresets, VideoQuality, type Participant, type RemoteParticipant, type RoomOptions, type VideoCaptureOptions } from "livekit-client";
@@ -20,7 +20,11 @@ import type { JoinSession, Meeting, PrivateConversationSummary, PrivateMessage, 
 import { GoogleContinueButton, ProfilePhoto, avatarColor, googleSignOut, hiResPhoto, preloadPhoto, preloadPhotoBriefly } from "./google";
 import { RoomTipCard, useRoomTips, useWeakNetworkTip, type RoomTip } from "./RoomTips";
 import { BibleVersePreparation, BibleVerseLiveTools } from "./BibleVerseTools";
-import { IjamboPage } from "./IjamboPage";
+import { IjamboSkeleton } from "./IjamboSkeleton";
+const loadIjamboPage = () => import("./IjamboPage");
+const IjamboPage = lazy(() => loadIjamboPage().then((module) => ({ default: module.IjamboPage })));
+// Fetch the Ijambo code in the background once the app is idle, so opening it is instant.
+if (typeof window !== "undefined") { const warmIjambo = () => { void loadIjamboPage(); }; const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void, opts: { timeout: number }) => void); if (idle) idle(warmIjambo, { timeout: 4000 }); else setTimeout(warmIjambo, 2500); }
 import { askConfirm, type DialogRequest } from "./dialogs";
 
 interface AppContextValue {
@@ -618,8 +622,8 @@ export default function App() {
         <Route path="/" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><MeetingsPage /></AppShell>} />
         <Route path="/meetings" element={<Navigate to="/" replace />} />
         <Route path="/recordings" element={RECORDING_UI_ENABLED ? <AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><RecordingsPage /></AppShell> : <Navigate to="/" replace />} />
-        <Route path="/ijambo" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><IjamboPage /></AppShell>} />
-        <Route path="/ijambo/:postId" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><IjamboPage /></AppShell>} />
+        <Route path="/ijambo" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><Suspense fallback={<IjamboSkeleton standalone />}><IjamboPage /></Suspense></AppShell>} />
+        <Route path="/ijambo/:postId" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><Suspense fallback={<IjamboSkeleton standalone />}><IjamboPage /></Suspense></AppShell>} />
         <Route path="/admin" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>{user?.isAdmin ? <AdminCenterPage /> : <Navigate to="/" replace />}</AppShell>} />
         <Route path="/auth/verify" element={<AuthVerifyPage />} />
         <Route path="/share/:slug" element={<ShareRedirect />} />

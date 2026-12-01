@@ -5,6 +5,7 @@ import { ijamboAudioEngine, type IjamboAudioStatus } from "./ijamboAudioEngine";
 import { api, getRegisteredAuthToken } from "./api";
 import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
 import { askConfirm } from "./dialogs";
+import { IjamboSkeleton } from "./IjamboSkeleton";
 const IjamboStudio = lazy(() => import("./IjamboStudio").then((module) => ({ default: module.IjamboStudio })));
 import { LEGACY_BACKGROUND_BY_THEME, resolveIjamboBackground } from "../shared/ijamboBackgrounds";
 
@@ -417,6 +418,7 @@ function IjamboPageInner() {
   return (
     <section className={`ij-page ${ready ? "ij-ready" : ""}`} aria-label="Ijambo — Word of God" style={style}>
       <div className="ij-stage">
+        {!ready && <IjamboSkeleton/>}
         <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }} onPointerDownCapture={unlockAudioFromGesture}>
           {topSpacerHeight > 0 && <div className="ij-feed-spacer" aria-hidden="true" style={{ height: topSpacerHeight }}/>}
           {posts.slice(renderStart, renderEnd).map((post, localIndex) => {
