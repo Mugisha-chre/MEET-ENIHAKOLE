@@ -45,7 +45,7 @@ const privateMessageSchema = z.object({
 const bibleVerseSchema = z.object({ id: z.string().trim().max(64).optional(), reference: z.string().trim().min(1).max(120), text: z.string().trim().min(1).max(4000) });
 const bibleUpdateSchema = z.object({ verses: z.array(bibleVerseSchema).max(60) });
 const biblePermissionSchema = z.object({ email: z.string().trim().email().max(254), allowed: z.boolean() });
-const bibleDisplaySchema = z.object({ verseId: z.string().trim().max(64).nullable() });
+const bibleDisplaySchema = z.object({ verseId: z.string().trim().max(64).nullable().optional(), custom: z.object({ reference: z.string().trim().max(120).optional().default(""), text: z.string().trim().min(1).max(4000) }).optional() });
 const meetingNotesSchema = z.object({
   title: z.string().trim().min(1).max(120).default("Meeting notes"),
   contentHtml: z.string().max(50000),
@@ -972,7 +972,7 @@ router.get("/:slug/bible", requireAuth, async (req, res) => {
     if (!canManage && !isKnownParticipant && !req.auth!.isGuest) return res.status(403).json({ error: "Only meeting participants or authorized meeting creators can view the prepared Bible verses." });
     const data = await MeetingBible.findOne({ meeting: meeting._id }).lean();
     const isPresenter = Boolean(data?.presenters?.some((person: any) => person.userId === req.auth!.userId));
-    return res.json({ verses: data?.verses || [], presenters: canManage ? data?.presenters || [] : [], activeVerse: data?.verses?.find((verse: any) => verse.id === data.activeVerseId) || null, isHost, isPresenter, canManage });
+    return res.json({ verses: data?.verses || [], presenters: canManage ? data?.presenters || [] : [], activeVerse: data?.activeVerseId === "__custom" && (data as any).activeCustom ? { id: "__custom", ...(data as any).activeCustom } : data?.verses?.find((verse: any) => verse.id === data.activeVerseId) || null, isHost, isPresenter, canManage });
   } catch (error) {
     console.error("[meetings/bible/get] failed", error);
     return res.status(500).json({ error: "Could not load the prepared Bible verses." });
@@ -1028,21 +1028,31 @@ router.patch("/:slug/bible/permission", requireRegisteredAuth, requireAuth, asyn
 
 router.post("/:slug/bible/display", requireAuth, async (req, res) => {
   const parsed = bibleDisplaySchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: "Choose a prepared verse or clear the current display." });
+  if (!parsed.success) return res.status(400).json({ error: "Write the verse text or choose a prepared verse." });
   try {
-    const meeting = await Meeting.findOne({ slug: req.params.slug }).select("_id owner status").lean();
+    const meeting = await Meeting.findOne({ slug: req.params.slug }).select("_id slug owner status").lean();
     if (!meeting) return res.status(404).json({ error: "Meeting not found." });
     if (meeting.status !== "live") return res.status(409).json({ error: "Bible verses can only be displayed during a live meeting." });
-    const doc = await MeetingBible.findOne({ meeting: meeting._id });
-    if (!doc) return res.status(404).json({ error: "No Bible verses have been prepared for this meeting." });
     const isHost = String(meeting.owner) === req.auth!.userId;
-    const allowedPresenter = doc.presenters.some((person: any) => person.userId === req.auth!.userId);
-    if (!isHost && !allowedPresenter) return res.status(403).json({ error: "The host has not granted you permission to display Bible verses." });
-    if (parsed.data.verseId && !doc.verses.some((verse: any) => verse.id === parsed.data.verseId)) return res.status(404).json({ error: "That prepared verse no longer exists." });
-    doc.activeVerseId = parsed.data.verseId;
+    const person = isHost || req.auth!.isGuest ? null : await User.findById(req.auth!.userId).select("platformRole email").lean();
+    const isSuperAdmin = Boolean(person?.platformRole === "system_admin" && person.email && isAllowlistedSystemAdminEmail(person.email));
+    let doc = await MeetingBible.findOne({ meeting: meeting._id });
+    const allowedPresenter = Boolean(doc?.presenters.some((entry: any) => entry.userId === req.auth!.userId));
+    if (!isHost && !isSuperAdmin && !allowedPresenter) return res.status(403).json({ error: "The host has not granted you permission to display Bible verses." });
+    if (!doc) doc = new MeetingBible({ meeting: meeting._id, meetingSlug: meeting.slug, verses: [], presenters: [] });
+    let activeVerse: any = null;
+    if (parsed.data.custom) {
+      (doc as any).activeCustom = { reference: parsed.data.custom.reference || "", text: parsed.data.custom.text };
+      doc.activeVerseId = "__custom";
+      activeVerse = { id: "__custom", reference: parsed.data.custom.reference || "", text: parsed.data.custom.text };
+    } else {
+      const verseId = parsed.data.verseId ?? null;
+      if (verseId && !doc.verses.some((verse: any) => verse.id === verseId)) return res.status(404).json({ error: "That prepared verse no longer exists." });
+      doc.activeVerseId = verseId;
+      activeVerse = doc.verses.find((verse: any) => verse.id === verseId) || null;
+    }
     doc.updatedBy = req.auth!.userId;
     await doc.save();
-    const activeVerse = doc.verses.find((verse: any) => verse.id === doc.activeVerseId) || null;
     return res.json({ activeVerse });
   } catch (error) {
     console.error("[meetings/bible/display] failed", error);

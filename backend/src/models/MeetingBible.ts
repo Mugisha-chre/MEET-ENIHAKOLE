@@ -19,6 +19,7 @@ const meetingBibleSchema = new mongoose.Schema({
   verses: { type: [verseSchema], default: [] },
   presenters: { type: [presenterSchema], default: [] },
   activeVerseId: { type: String, default: null },
+  activeCustom: { type: new mongoose.Schema({ reference: { type: String, maxlength: 120 }, text: { type: String, maxlength: 4000 } }, { _id: false }), default: null },
   updatedBy: { type: String, default: "" },
 }, { timestamps: true, versionKey: false });
 

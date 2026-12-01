@@ -10,7 +10,7 @@ import {
   SlidersHorizontal, ArrowUp, ArrowDown, UserRound, Users, Video, VideoOff, X, Sun, Moon, MessageCircle,
   PictureInPicture2, Hand, Send, MonitorUp, MicOff, Maximize2, Minimize2, ChevronLeft, ChevronRight, Smile, ChevronDown, Download,
   MousePointer2, MoveUpRight, Eraser, WifiOff, Eye, EyeOff, PenLine, Undo2, Settings2,
-  BookOpen, Smartphone, Headphones, LifeBuoy, Mail,
+  BookOpen, Monitor, Globe, Smartphone, Headphones, LifeBuoy, Mail,
   Pencil, Camera, Repeat, FileText, Bold, Italic, Underline, List, ListOrdered, Heading1, Heading2, IndentIncrease, IndentDecrease, Lightbulb, Trash2,
 } from "lucide-react";
 import { api, ApiError, clearAuthToken, getKnownEmail, getRegisteredAuthToken, getGuestProfile, rememberKnownEmail, saveAuthToken, saveGuestAuthToken, type MeetingNotesPayload } from "./api";
@@ -19,7 +19,7 @@ import { clearCachePrefix, patchCache, readCache, removeCache, writeCache } from
 import type { JoinSession, Meeting, PrivateConversationSummary, PrivateMessage, User } from "./types";
 import { GoogleContinueButton, ProfilePhoto, avatarColor, googleSignOut, hiResPhoto, preloadPhoto, preloadPhotoBriefly } from "./google";
 import { RoomTipCard, useRoomTips, useWeakNetworkTip, type RoomTip } from "./RoomTips";
-import { BibleVersePreparation, BibleVerseLiveTools } from "./BibleVerseTools";
+import { BibleVersePreparation, BibleVerseLiveTools, BibleVerseStage } from "./BibleVerseTools";
 import { IjamboSkeleton } from "./IjamboSkeleton";
 import { observeNear } from "./nearViewport";
 const loadIjamboPage = () => import("./IjamboPage");
@@ -2625,15 +2625,32 @@ function participantName(participant: Participant): string {
   return knownPeople.get(participant.identity)?.name || "";
 }
 
-function describeParticipantDevice(metadata?: string): string {
-  try {
-    const ua = String((JSON.parse(metadata || "{}") as { userAgent?: unknown }).userAgent || "");
-    if (!ua) return "Device details unavailable";
-    const androidWebView = /;\s*wv\)|\bCapacitor\b/i.test(ua);
-    const device = /iPhone/i.test(ua) ? "iPhone" : /iPad/i.test(ua) ? "iPad" : /Android/i.test(ua) ? (androidWebView ? "Android app" : "Android") : /Macintosh|Mac OS X/i.test(ua) ? "Mac" : /Windows/i.test(ua) ? "Windows desktop" : /Linux/i.test(ua) ? "Linux" : "Device";
-    const browser = androidWebView ? "Android WebView" : /Edg(?:e|A|iOS)?\//i.test(ua) ? "Edge" : /CriOS\//i.test(ua) || /Chrome\//i.test(ua) ? "Chrome" : /FxiOS\//i.test(ua) || /Firefox\//i.test(ua) ? "Firefox" : /OPR\//i.test(ua) || /OPiOS\//i.test(ua) ? "Opera" : /Safari\//i.test(ua) ? "Safari" : "Browser";
-    return `${device} · ${browser}`;
-  } catch { return "Device details unavailable"; }
+function DeviceIcons({ metadata }: { metadata?: string }) {
+  let ua = "";
+  try { ua = String((JSON.parse(metadata || "{}") as { userAgent?: unknown }).userAgent || ""); } catch { /* none */ }
+  if (!ua) return <span className="device-icons" title="Device details unavailable"><Smartphone size={14}/></span>;
+  const webView = /;\s*wv\)|\bCapacitor\b/i.test(ua);
+  const os = /iPhone|iPad|iPod/i.test(ua) ? "ios" : /Android/i.test(ua) ? "android" : /Macintosh|Mac OS X/i.test(ua) ? "mac" : /Windows/i.test(ua) ? "windows" : /Linux/i.test(ua) ? "linux" : "other";
+  const br = webView ? "webview" : /Edg(?:e|A|iOS)?\//i.test(ua) ? "edge" : /FxiOS\//i.test(ua) || /Firefox\//i.test(ua) ? "firefox" : /OPR\//i.test(ua) || /OPiOS\//i.test(ua) ? "opera" : /CriOS\//i.test(ua) || /Chrome\//i.test(ua) ? "chrome" : /Safari\//i.test(ua) ? "safari" : "other";
+  const osTitle = { ios: /iPad/i.test(ua) ? "iPad" : "iPhone", android: "Android", mac: "Mac", windows: "Windows", linux: "Linux", other: "Device" }[os];
+  const brTitle = { webview: "Android app", edge: "Edge", firefox: "Firefox", opera: "Opera", chrome: "Chrome", safari: "Safari", other: "Browser" }[br];
+  const osIcon = os === "android"
+    ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#3ddc84" d="M6 9.5h12v8.2c0 .6-.5 1.1-1.1 1.1H15v2.4a1.2 1.2 0 0 1-2.4 0v-2.4h-1.2v2.4a1.2 1.2 0 0 1-2.4 0v-2.4H7.1c-.6 0-1.1-.5-1.1-1.1zM3.2 9.8a1.2 1.2 0 0 1 2.4 0v5.4a1.2 1.2 0 0 1-2.4 0zm15.2 0a1.2 1.2 0 0 1 2.4 0v5.4a1.2 1.2 0 0 1-2.4 0zM6.2 8.4a5.8 5.8 0 0 1 11.6 0zm3.1-2a.6.6 0 1 0 0 .1zm5.4 0a.6.6 0 1 0 0 .1z"/><path stroke="#3ddc84" strokeWidth="1" strokeLinecap="round" d="M8.4 3.2 7.4 1.6M15.6 3.2l1-1.6"/></svg>
+    : os === "ios"
+      ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="1.8" width="12" height="20.4" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8"/><rect x="9.5" y="3.6" width="5" height="1.6" rx=".8" fill="currentColor"/><circle cx="12" cy="19.3" r="1" fill="currentColor"/></svg>
+      : <Monitor size={15}/>;
+  const brIcon = br === "chrome"
+    ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#ea4335" d="M12 2a10 10 0 0 1 8.7 5H12a5 5 0 0 0-4.3 2.5L3.3 7A10 10 0 0 1 12 2z"/><path fill="#34a853" d="M3.3 7l4.4 7.5A5 5 0 0 0 12 17l-4.3 7A10 10 0 0 1 3.3 7z" transform="translate(0 -2.4)"/><path fill="#fbbc05" d="M20.7 7A10 10 0 0 1 12 22l4.3-7.5A5 5 0 0 0 17 12a5 5 0 0 0-.7-2.5z"/><circle cx="12" cy="12" r="3.6" fill="#fff"/><circle cx="12" cy="12" r="2.7" fill="#4285f4"/></svg>
+    : br === "safari"
+      ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1d9bf0"/><path d="M16.8 7.2 13.4 13.4 7.2 16.8l3.4-6.2z" fill="#fff"/><path d="M16.8 7.2 13.4 13.4l-2.8-2.8z" fill="#ff3b30"/></svg>
+      : br === "edge"
+        ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#0f9fd6"/><path d="M6 12.5c0-3.3 2.6-5.5 5.6-5.5 2.8 0 4.7 1.8 4.7 4.2H9.2c.2 2.4 2.5 3.5 6.7 2.3-1 2.6-3.5 3.9-5.5 3.9C7.9 17.4 6 15.3 6 12.5z" fill="#fff"/></svg>
+        : br === "firefox"
+          ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ff7139"/><circle cx="12" cy="13" r="5.2" fill="#7542e5"/><path d="M5 9c2-4 8-5 11-1-3-.5-5 .6-6 2.4z" fill="#ffcb00"/></svg>
+          : br === "opera"
+            ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ff1b2d"/><ellipse cx="12" cy="12" rx="3.4" ry="6.4" fill="#fff"/></svg>
+            : <Globe size={15}/>;
+  return <span className="device-icons" title={`${osTitle} · ${brTitle}`} aria-label={`${osTitle}, ${brTitle}`} role="img"><span className="device-icon">{osIcon}</span><span className="device-icon">{brIcon}</span></span>;
 }
 
 function participantPicture(metadata?: string, identity?: string): string {
@@ -4273,6 +4290,16 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
   const [fullscreenPrompt, setFullscreenPrompt] = useState(false);
   const controlsVisible = true; // the call bar always stays visible, also in fullscreen and when tapping the screen
   const [pageAnim, setPageAnim] = useState<{ dir: "next" | "prev"; n: number }>({ dir: "next", n: 0 });
+  const { user: bibleUser } = useAppContext();
+  const [bibleVerse, setBibleVerse] = useState<{ id: string; reference: string; text: string } | null>(null);
+  const [bibleCanPresent, setBibleCanPresent] = useState(false);
+  const showBibleButton = role === "host" || Boolean(bibleUser?.isAdmin) || bibleCanPresent;
+  // The page-change animation only plays while paging; a speaker moving to the first screen must swap in place without it.
+  useEffect(() => {
+    if (pageAnim.n === 0) return;
+    const timer = window.setTimeout(() => setPageAnim((current) => (current.n === pageAnim.n ? { ...current, n: 0 } : current)), 480);
+    return () => window.clearTimeout(timer);
+  }, [pageAnim.n]);
   const swipeStart = useRef<{ x: number; y: number; t: number } | null>(null);
   const [dockHeight, setDockHeight] = useState(0);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -5684,7 +5711,8 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
         {RECORDING_UI_ENABLED && recordingState && <div className={`meeting-recording-banner meeting-recording-${recordingState.status}`} role="status" aria-live="polite"><span className="meeting-recording-dot"/><b>{recordingState.status === "recording" ? "Recording" : recordingState.status === "consent_pending" ? "Waiting for recording consent" : recordingState.status === "uploading" ? "Saving recording" : recordingState.status === "ready" ? "Recording saved" : recordingState.status === "failed" ? "Recording upload failed" : recordingState.status === "declined" ? "Recording declined" : "Recording"}</b>{recordingState.status === "consent_pending" && <small>{recordingState.consents.filter((item) => item.decision === "accepted").length}/{recordingState.consents.length} approved</small>}{recordingState.status === "uploading" && <><small>{recordingState.uploadProgressPercent || 0}% uploaded</small><span className="meeting-recording-progress"><i style={{ width: `${Math.max(0, Math.min(100, recordingState.uploadProgressPercent || 0))}%` }}/></span></>}</div>}
         {participants.filter((participant) => raisedHands[participant.identity]).map((participant) => <div className="raised-hand-chip" key={participant.identity} title={`${participantName(participant) || "Participant"} raised a hand`}><Hand size={13}/><span>{participantName(participant) || "Participant"}{participant.identity === localIdentity ? " (You)" : ""}</span></div>)}
       </div>
-      <div className={`participant-grid-wrap no-swipe ${screenShare ? "has-screen-share" : ""}`} onTouchStart={onPageTouchStart} onTouchEnd={onPageTouchEnd} onTouchCancel={() => { swipeStart.current = null; }}>
+      <div className={`participant-grid-wrap no-swipe ${screenShare || bibleVerse ? "has-screen-share" : ""} ${bibleVerse && !screenShare ? "has-bible-stage" : ""}`} onTouchStart={onPageTouchStart} onTouchEnd={onPageTouchEnd} onTouchCancel={() => { swipeStart.current = null; }}>
+        {bibleVerse && !screenShare && <BibleVerseStage verse={bibleVerse} canClose={showBibleButton}/>}
         {screenShare && <ScreenShareStage key={screenShare.participant.identity} screenShare={screenShare} onStop={() => void toggleScreenShare()} onSwitch={() => void toggleScreenShare(true)}/>}
         <div className={`participant-grid participant-grid-count-${visibleParticipants.length || 1} ${pageAnim.n > 0 ? `page-in-${pageAnim.dir}-${pageAnim.n % 2}` : ""} ${spotlightIdentity && visibleParticipants.some((item) => item.participant?.identity === spotlightIdentity) ? "has-spotlight" : ""}`}>
           {visibleParticipants.map((item) => {
@@ -5736,6 +5764,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
               <div className="rd-slot" key="hand"><RdButton label={handRaised ? "Lower your hand" : "Raise your hand"} on={handRaised} onClick={() => { void toggleHand(); }} icon={<Hand size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="share"><RdButton label={isScreenShareEnabled ? "Stop sharing screen" : "Share screen"} on={isScreenShareEnabled} onClick={() => { void toggleScreenShare(); }} icon={<RdShareIcon/>}/></div>,
               <div className="rd-slot" key="notes"><RdButton label="Open collaborative meeting notes" onClick={() => { setNotesOpen(true); closeMessages(); setPeopleOpen(false); setDirectContact(null); }} icon={<FileText size={24} strokeWidth={2.2}/>}/></div>,
+              showBibleButton && <div className="rd-slot" key="bible"><RdButton label="Display a Bible verse" on={Boolean(bibleVerse)} onClick={() => { window.dispatchEvent(new Event("meet:bible-open")); }} icon={<BookOpen size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="link"><RdButton label={kindOf(meeting) === "prayer" ? "Copy prayer link" : "Copy meeting link"} onClick={copyInviteLink} icon={<Link2 size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="quality"><RdButton label="Choose camera video quality" on={videoQualityMenuOpen} onClick={() => { setVideoQualityMenuOpen(true); setDeviceMenu(null); }} icon={<Settings2 size={24} strokeWidth={2.2}/>}/></div>,
               RECORDING_UI_ENABLED && role === "host" && <div className="rd-slot" key="record"><RdButton label={recordingState?.status === "recording" ? "Stop audio recording" : recordingState?.status === "failed" && recordingState.canRetry ? "Retry audio upload" : "Start audio-only recording"} on={recordingState?.status === "recording"} disabled={recordingBusy || recordingState?.status === "uploading" || recordingState?.status === "consent_pending"} onClick={() => recordingState?.status === "recording" ? void stopRecording() : recordingState?.status === "uploading" || recordingState?.status === "consent_pending" ? undefined : recordingState?.status === "failed" && recordingState.canRetry ? void retryRecordingUpload() : void startRecording()} icon={recordingBusy ? <LoaderCircle size={24} className="spin"/> : <span className="meeting-recording-dot rd-record-dot"/>}/></div>,
@@ -5751,7 +5780,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
             return sections;
           })()}/>
       </div>
-      <BibleVerseLiveTools slug={meeting.slug} role={role}/>
+      <BibleVerseLiveTools slug={meeting.slug} role={role} canAdmin={Boolean(bibleUser?.isAdmin)} onActive={setBibleVerse} onCanPresent={setBibleCanPresent}/>
       {reactionsOpen && <div className="rd-emoji-layer"><div className="rd-emoji-pop" data-popover="reactions" role="group" aria-label="Choose a reaction"><header className="rd-emoji-head"><b>Reactions</b><button type="button" className="rd-emoji-close" onClick={() => setReactionsOpen(false)} aria-label="Close reactions"><X size={16}/></button></header><EmojiRow className="rd-emoji-grid rd-emoji-row">{emojiOrder.map((emoji) => <button type="button" key={emoji} onClick={() => { void react(emoji); }} aria-label={`Send ${emoji}`}><PickerEmoji emoji={emoji}/></button>)}</EmojiRow></div></div>}
       {moreOpen && <div className="rd-more-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMoreOpen(false); }}>
         <section className="rd-more-sheet" role="dialog" aria-modal="true" aria-label="More call actions">
@@ -5824,7 +5853,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
       const micMuted = person.getTrackPublication(Track.Source.Microphone)?.isMuted ?? true;
       const cameraMuted = person.getTrackPublication(Track.Source.Camera)?.isMuted ?? true;
       const isHostPerson = getParticipantRole(person) === "host";
-      return <article className="people-person-row" key={person.identity}><ProfilePhoto src={participantPicture(person.metadata, person.identity)} name={participantName(person)} size={128} className="people-person-avatar"/><div className="people-person-details"><div className="people-person-title"><b>{participantName(person) || "Participant"}{isSelf ? " · You" : ""}</b>{isHostPerson && <span className="people-host-tag">HOST</span>}</div><small><span className="people-online-dot"/> Connected {person.isSpeaking ? "· Speaking" : ""}{micMuted ? " · Mic off" : " · Mic on"}{cameraMuted ? " · Camera off" : " · Camera on"}</small>{role === "host" && <small className="people-device-info">{describeParticipantDevice(person.metadata)}</small>}</div>{!isSelf && <div className="people-person-actions"><button type="button" onClick={() => void focusParticipant(person.identity)} title={spotlightIdentity === person.identity ? "Clear participant focus" : "Bring participant into the main view"}>{spotlightIdentity === person.identity ? "Unfocus" : "Focus"}</button><button type="button" onClick={() => openPrivateConversation(person)} title={`Private message ${participantName(person) || "participant"}`}><MessageCircle size={15}/><span>Message</span></button>{role === "host" && !isHostPerson && <button type="button" className="people-more-trigger" onClick={() => setHostMenuIdentity(person.identity)} aria-haspopup="dialog" aria-label={`Host actions for ${participantName(person) || "participant"}`} title="Host actions"><ChevronDown size={16}/></button>}</div>}{isSelf && <span className="people-you-tag">You</span>}</article>;
+      return <article className="people-person-row" key={person.identity}><ProfilePhoto src={participantPicture(person.metadata, person.identity)} name={participantName(person)} size={128} className="people-person-avatar"/><div className="people-person-details"><div className="people-person-title"><b>{participantName(person) || "Participant"}{isSelf ? " · You" : ""}</b>{isHostPerson && <span className="people-host-tag">HOST</span>}</div><small><span className="people-online-dot"/> Connected {person.isSpeaking ? "· Speaking" : ""}{micMuted ? " · Mic off" : " · Mic on"}{cameraMuted ? " · Camera off" : " · Camera on"}</small>{role === "host" && <small className="people-device-info"><DeviceIcons metadata={person.metadata}/></small>}</div>{!isSelf && <div className="people-person-actions"><button type="button" onClick={() => void focusParticipant(person.identity)} title={spotlightIdentity === person.identity ? "Clear participant focus" : "Bring participant into the main view"}>{spotlightIdentity === person.identity ? "Unfocus" : "Focus"}</button><button type="button" onClick={() => openPrivateConversation(person)} title={`Private message ${participantName(person) || "participant"}`}><MessageCircle size={15}/><span>Message</span></button>{role === "host" && !isHostPerson && <button type="button" className="people-more-trigger" onClick={() => setHostMenuIdentity(person.identity)} aria-haspopup="dialog" aria-label={`Host actions for ${participantName(person) || "participant"}`} title="Host actions"><ChevronDown size={16}/></button>}</div>}{isSelf && <span className="people-you-tag">You</span>}</article>;
     })}{participants.length === 1 && <div className="people-alone-note">You are the only person connected right now.</div>}</> : <section className="people-recent-conversations"><div className="people-recent-heading">Saved private conversations</div>{recentConversations.length === 0 ? <div className="messages-empty"><MessageCircle size={25}/><b>No private conversations yet</b><span>Start a one-to-one conversation from the People tab.</span></div> : recentConversations.map((contact) => {
       const online = participants.some((person) => participantUserId(person) === contact.userId);
       return <button type="button" className="people-recent-row" key={contact.userId} onClick={() => openPrivateContact({ userId: contact.userId, identity: "", name: contact.name, picture: contact.picture })}><ProfilePhoto src={contact.picture} name={contact.name} size={96} className="people-person-avatar"/><span className="people-recent-copy"><b>{contact.name}</b><small>{contact.lastMessage}</small></span><span className={`people-recent-status ${online ? "is-online" : ""}`}>{online ? "Online" : "Saved"}</span></button>;

@@ -5613,3 +5613,48 @@ button.profile-edit-field-row:hover { border-color: rgba(214,160,178,.6); backgr
     transform: none !important;
   }
 }
+
+/* Bible verse stage: shown like a presentation, with a static dark-red gradient and white scripture text. */
+.bible-stage { position: relative; flex: 1 1 auto; min-height: 0; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 16px; color: #fff; background: radial-gradient(120% 90% at 50% 0%, #8e1b2c 0%, #5a0f1d 45%, #2a0610 100%); box-shadow: 0 18px 50px rgba(20,2,8,.45), inset 0 0 0 1px rgba(255,255,255,.08); animation: bible-stage-in .6s cubic-bezier(.16,1,.3,1) both; }
+.bible-stage-glow { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(60% 50% at 50% 55%, rgba(255,214,170,.12), transparent 70%); }
+.bible-stage-inner { position: relative; z-index: 1; width: min(920px, 100%); max-height: 100%; padding: clamp(18px, 4vw, 54px); display: flex; flex-direction: column; align-items: center; text-align: center; overflow-y: auto; scrollbar-width: none; margin: auto; }
+.bible-stage-inner::-webkit-scrollbar { display: none; }
+.bible-stage-kicker { display: inline-flex; align-items: center; gap: 7px; color: #f3d9aa; font-size: 11px; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; animation: bible-rise .7s .15s cubic-bezier(.16,1,.3,1) both; }
+.bible-stage-ref { margin: 12px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(22px, 4.2vw, 44px); font-weight: 700; line-height: 1.15; color: #fff; text-shadow: 0 2px 18px rgba(0,0,0,.35); animation: bible-rise .7s .25s cubic-bezier(.16,1,.3,1) both; }
+.bible-stage-rule { display: block; width: 74px; height: 2px; margin: 16px 0 18px; border-radius: 2px; background: linear-gradient(90deg, transparent, #f3d9aa, transparent); animation: bible-rule .8s .35s ease both; }
+.bible-stage-text { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(19px, 3.4vw, 38px); font-style: italic; line-height: 1.5; color: #fff; white-space: pre-wrap; text-shadow: 0 2px 14px rgba(0,0,0,.3); animation: bible-rise .8s .45s cubic-bezier(.16,1,.3,1) both; }
+.bible-stage-text-long { font-size: clamp(15px, 2.4vw, 26px); line-height: 1.55; }
+.bible-stage-close { position: absolute; z-index: 3; top: 10px; right: 10px; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px 0 10px; border: 1px solid rgba(255,255,255,.28); border-radius: 999px; color: #fff; background: rgba(0,0,0,.28); font: inherit; font-size: 12px; font-weight: 800; backdrop-filter: blur(8px); cursor: pointer; }
+.bible-stage-close:hover { background: rgba(0,0,0,.45); }
+@keyframes bible-stage-in { 0% { opacity: 0; transform: scale(.96) translateY(12px); } 100% { opacity: 1; transform: none; } }
+@keyframes bible-rise { 0% { opacity: 0; transform: translateY(14px); } 100% { opacity: 1; transform: none; } }
+@keyframes bible-rule { 0% { opacity: 0; transform: scaleX(.2); } 100% { opacity: 1; transform: none; } }
+.participant-grid-wrap.has-bible-stage .participant-grid { transition: height .35s ease; }
+@media (prefers-reduced-motion: reduce) { .bible-stage, .bible-stage * { animation-duration: .01s !important; animation-delay: 0s !important; } }
+.bible-tools-body .bible-prepared-list > b { display: block; margin: 4px 0 8px; font-size: 12px; }
+.device-icons { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.device-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; color: currentColor; }
+
+/* ---- v20: Bible/presentation takes half the stage, participants the other half ---- */
+.participant-grid-wrap.has-screen-share > .bible-stage,
+.participant-grid-wrap.has-screen-share > .screen-share-view { flex: 1 1 0; min-height: 0; }
+.participant-grid-wrap.has-screen-share .participant-grid { flex: 1 1 0; min-height: 0; height: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); grid-auto-rows: minmax(0, 1fr); align-content: stretch; gap: 8px; overflow-x: hidden; overflow-y: auto; }
+.participant-grid-wrap.has-screen-share .participant-grid > .participant-card,
+.participant-grid-wrap.has-screen-share .participant-grid > .participant-card.participant-local { width: 100% !important; height: 100% !important; min-height: 0; aspect-ratio: auto !important; }
+.participant-grid-wrap.has-screen-share .participant-name-copy b { max-width: 130px; }
+@media (max-width: 720px) {
+  .participant-grid-wrap.has-screen-share .participant-grid { height: auto; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+}
+
+/* ---- v20: Install button sits on the bottom-nav line (right side) in the browser ---- */
+@media (max-width: 720px) {
+  .pwa-install:not(.pwa-install-no-nav) { right: max(14px, env(safe-area-inset-right)) !important; bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important; top: auto !important; z-index: 23; }
+}
+
+/* ---- v20: in a normal browser tab the page itself scrolls, so the URL/tab bar collapses ---- */
+@media (max-width: 720px) and (display-mode: browser) {
+  html:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh) .app-shell:not(:has(.conference-fullscreen-target)) { height: auto !important; min-height: 100dvh; overflow: visible !important; contain: none; overscroll-behavior: auto; }
+  html:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh) .app-shell:not(:has(.conference-fullscreen-target)) .main-shell { height: auto !important; min-height: 100dvh; overflow: visible !important; contain: none; }
+  html:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh) .app-shell:not(:has(.conference-fullscreen-target)) .main-content { overflow: visible !important; contain: none; overscroll-behavior-y: auto; flex: 1 0 auto; }
+  html:not(.ijambo-route):not(.ijambo-studio-open) .app-shell:not(:has(.conference-fullscreen-target)) .topbar { position: sticky; top: 0; }
+}

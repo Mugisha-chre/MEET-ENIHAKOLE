@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRoomContext } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
 import { BookOpen, LoaderCircle, Plus, Send, X } from "lucide-react";
@@ -71,18 +71,23 @@ export function BibleVersePreparation({ meeting, canManage }: { meeting: Meeting
   </section>;
 }
 
-export function BibleVerseLiveTools({ slug, role }: { slug: string; role: "host" | "participant" }) {
+export function BibleVerseLiveTools({ slug, role, canAdmin = false, onActive, onCanPresent }: { slug: string; role: "host" | "participant"; canAdmin?: boolean; onActive?: (verse: Verse | null) => void; onCanPresent?: (allowed: boolean) => void }) {
   const room = useRoomContext();
   const [state, setState] = useState<BibleState>(emptyBible);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const canPresent = role === "host" || state.isPresenter;
+  const [instantRef, setInstantRef] = useState("");
+  const [instantText, setInstantText] = useState("");
+  const canPresent = role === "host" || canAdmin || state.isPresenter;
 
   const load = useCallback(async () => {
     const result = await api.bibleVerses(slug);
     setState((current) => ({ ...current, ...result, presenters: result.presenters || current.presenters }));
   }, [slug]);
+
+  useEffect(() => { onCanPresent?.(canPresent); }, [canPresent, onCanPresent]);
+  useEffect(() => { onActive?.(state.activeVerse); }, [state.activeVerse, onActive]);
 
   useEffect(() => {
     let alive = true;
@@ -100,19 +105,51 @@ export function BibleVerseLiveTools({ slug, role }: { slug: string; role: "host"
     return () => { alive = false; room.off(RoomEvent.DataReceived, onData); document.removeEventListener("visibilitychange", refresh); window.clearInterval(safety); };
   }, [load, room]);
 
-  async function display(verseId: string | null) {
+  async function display(verseId: string | null, custom?: { reference: string; text: string }) {
     setBusy(true); setError("");
     try {
-      const result = await api.displayBibleVerse(slug, verseId);
+      const result = await api.displayBibleVerse(slug, verseId, custom);
       setState((current) => ({ ...current, activeVerse: result.activeVerse || null }));
       broadcastVerse(room, result.activeVerse || null);
+      if (custom) { setInstantRef(""); setInstantText(""); }
       setOpen(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not display the Bible verse."); }
     finally { setBusy(false); }
   }
 
-  return <>
-    {state.activeVerse && <aside className="bible-live-overlay" role="status" aria-live="polite"><span><BookOpen size={17}/> Scripture for this prayer</span><b>{state.activeVerse.reference}</b><p>{state.activeVerse.text}</p></aside>}
-    {canPresent && state.verses.length > 0 && <><button type="button" className="bible-live-trigger" onClick={() => setOpen(true)} aria-label="Open prepared Bible verses"><BookOpen size={18}/><span>Bible</span></button>{open && <div className="messages-modal-backdrop bible-tools-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}><section className="messages-modal bible-tools-modal" role="dialog" aria-modal="true" aria-label="Display a Bible verse"><header className="messages-modal-header"><div className="meeting-panel-heading"><b>Prepared Bible verses</b><small>Choose what everyone should see</small></div><button type="button" className="room-icon-button" onClick={() => setOpen(false)} aria-label="Close"><X size={18}/></button></header><div className="bible-tools-body"><div className="bible-prepared-list">{state.verses.map((verse) => <article className="bible-prepared-item" key={verse.id}><b>{verse.reference}</b><p>{verse.text}</p><button type="button" className="button button-soft button-small" disabled={busy} onClick={() => void display(verse.id)}><Send size={14}/> Display to everyone</button></article>)}</div>{state.activeVerse && <button type="button" className="button button-soft button-full" disabled={busy} onClick={() => void display(null)}>Hide displayed verse</button>}{error && <div className="inline-error" role="alert">{error}</div>}</div></section></div>}</>}
-  </>;
+  const displayRef = useRef(display);
+  displayRef.current = display;
+  useEffect(() => {
+    const openTools = () => { setError(""); setOpen(true); void load().catch(() => undefined); };
+    const hide = () => { void displayRef.current(null); };
+    window.addEventListener("meet:bible-open", openTools);
+    window.addEventListener("meet:bible-hide", hide);
+    return () => { window.removeEventListener("meet:bible-open", openTools); window.removeEventListener("meet:bible-hide", hide); };
+  }, [load]);
+
+  if (!canPresent || !open) return null;
+  return <div className="messages-modal-backdrop bible-tools-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}><section className="messages-modal bible-tools-modal" role="dialog" aria-modal="true" aria-label="Display a Bible verse"><header className="messages-modal-header"><div className="meeting-panel-heading"><b>Bible verse</b><small>Display scripture to everyone</small></div><button type="button" className="room-icon-button" onClick={() => setOpen(false)} aria-label="Close"><X size={18}/></button></header><div className="bible-tools-body">
+    <form className="bible-add-form" onSubmit={(event) => { event.preventDefault(); if (!instantText.trim()) return; void display(null, { reference: instantRef.trim(), text: instantText.trim() }); }}>
+      <label>Scripture reference<input value={instantRef} onChange={(event) => setInstantRef(event.target.value)} placeholder="e.g. John 3:16" maxLength={120}/></label>
+      <label>Verse text<textarea value={instantText} onChange={(event) => setInstantText(event.target.value)} placeholder="Write the verse to display now…" rows={3} maxLength={4000}/></label>
+      <button type="submit" className="button button-primary button-full" disabled={busy || !instantText.trim()}>{busy ? <LoaderCircle size={16} className="spin"/> : <Send size={15}/>} Display to everyone now</button>
+    </form>
+    {state.verses.length > 0 && <div className="bible-prepared-list"><b>Prepared verses</b>{state.verses.map((verse) => <article className="bible-prepared-item" key={verse.id}><b>{verse.reference}</b><p>{verse.text}</p><button type="button" className="button button-soft button-small" disabled={busy} onClick={() => void display(verse.id)}><Send size={14}/> Display to everyone</button></article>)}</div>}
+    {state.activeVerse && <button type="button" className="button button-soft button-full" disabled={busy} onClick={() => void display(null)}>Hide displayed verse</button>}
+    {error && <div className="inline-error" role="alert">{error}</div>}
+  </div></section></div>;
+}
+
+export function BibleVerseStage({ verse, canClose }: { verse: Verse; canClose: boolean }) {
+  const long = verse.text.length > 220;
+  return <section className="bible-stage" key={`${verse.id}-${verse.text.length}`} role="status" aria-live="polite">
+    <div className="bible-stage-glow" aria-hidden="true"/>
+    <div className="bible-stage-inner">
+      <span className="bible-stage-kicker"><BookOpen size={16}/> Scripture</span>
+      {verse.reference && <h2 className="bible-stage-ref">{verse.reference}</h2>}
+      <span className="bible-stage-rule" aria-hidden="true"/>
+      <p className={`bible-stage-text ${long ? "bible-stage-text-long" : ""}`}>{verse.text}</p>
+    </div>
+    {canClose && <button type="button" className="bible-stage-close" onClick={() => window.dispatchEvent(new Event("meet:bible-hide"))} aria-label="Close Bible verse"><X size={18}/><span>Close</span></button>}
+  </section>;
 }
