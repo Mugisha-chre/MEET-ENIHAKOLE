@@ -362,6 +362,23 @@ function IjamboPageInner() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Desktop: scrolling with the mouse anywhere on the page (even beside the card) moves to the next / previous card.
+  const pageRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const page = pageRef.current; if (!page) return;
+    let lockedUntil = 0;
+    const onWheel = (event: WheelEvent) => {
+      const feed = feedRef.current; if (!feed || studioOpen || editingPost) return;
+      if (feed.contains(event.target as Node) || Math.abs(event.deltaY) < 4 || event.ctrlKey) return;
+      event.preventDefault();
+      const now = Date.now(); if (now < lockedUntil) return;
+      lockedUntil = now + 650;
+      feed.scrollBy({ top: event.deltaY > 0 ? feed.clientHeight : -feed.clientHeight, behavior: "smooth" });
+    };
+    page.addEventListener("wheel", onWheel, { passive: false });
+    return () => page.removeEventListener("wheel", onWheel);
+  }, [studioOpen, editingPost]);
+
   const toggleLike = useCallback((id: string, force?: boolean) => {
     const target = posts.find((post) => post.id === id);
     if (!target) return;
@@ -416,7 +433,7 @@ function IjamboPageInner() {
   const style = { "--ij-count": posts.length } as CSSProperties;
 
   return (
-    <section className={`ij-page ${ready ? "ij-ready" : ""}`} aria-label="Ijambo — Word of God" style={style}>
+    <section ref={pageRef} className={`ij-page ${ready ? "ij-ready" : ""}`} aria-label="Ijambo — Word of God" style={style}>
       <div className="ij-stage">
         {!ready && <IjamboSkeleton/>}
         <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }} onPointerDownCapture={unlockAudioFromGesture}>
