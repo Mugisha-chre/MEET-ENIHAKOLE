@@ -5,13 +5,6 @@ import { fileURLToPath } from "node:url";
 import { resolveIjamboBackground } from "../shared/ijamboBackgrounds.js";
 import { IJAMBO_OG_IMAGE_WIDTH, type SharePost } from "./ijamboShareData.js";
 
-type TextLayer = {
-  id?: string; type?: "text" | "circle" | "rectangle" | "square"; source?: "reference" | "caption" | "tags";
-  text?: string; x?: number; y?: number; scale?: number; rotation?: number;
-  shapeWidth?: number; shapeHeight?: number; shapeOpacity?: number;
-  style?: { fontFamily?: string; fontSize?: number; color?: string; align?: string; weight?: string };
-};
-
 // The Ijambo card is a 9:16 stage (same as the in-app post card), so the share image uses the same shape and the same layer coordinates.
 const WIDTH = 1080;
 const HEIGHT = 1920;

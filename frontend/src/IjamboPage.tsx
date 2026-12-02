@@ -460,7 +460,9 @@ function IjamboPageInner() {
     // Keep a stable per-post path, and change only the version query when the post is edited so messaging apps can fetch a fresh preview.
     const stamp = post.updatedAt ? new Date(post.updatedAt).getTime() : 1;
     const version = Number.isFinite(stamp) && stamp > 0 ? stamp : 1;
-    const url = `${window.location.origin}/share/ijambo/${encodeURIComponent(post.id)}?v=${version}`;
+    // Target the deployed Vercel Function directly. This avoids relying on a /share rewrite
+    // that can be missed when the project root or routing config differs between deployments.
+    const url = `${window.location.origin}/api/ijambo/${encodeURIComponent(post.id)}?via=share&v=${version}`;
     const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
     const text = `“${post.text}”${post.reference ? ` — ${post.reference}` : ""}${music}`;
     // Render/cache this exact post card before the operating-system share sheet opens.

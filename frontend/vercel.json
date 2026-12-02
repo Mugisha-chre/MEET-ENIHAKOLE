@@ -10,7 +10,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*(WhatsApp|Messages|iMessage|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Pinterest|vkShare|Iframely|Signal|Viber|Embedly|Mastodon|redditbot|bot|crawler|spider|Googlebot|Bingbot|meta-externalfetcher|Instagram|FBAN|FBAV|Google-PageRenderer|bingpreview|Teams|MicrosoftPreview|Slack-ImgProxy|WhatsApp).*"
+          "value": ".*(WhatsApp/[0-9.]+ A|Messages|iMessage|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Pinterest|vkShare|Iframely|Signal|Viber|Embedly|Mastodon|redditbot|bot|crawler|spider|Googlebot|Bingbot|meta-externalfetcher|Instagram|FBAN|FBAV|Google-PageRenderer|bingpreview|Teams|MicrosoftPreview|Slack-ImgProxy).*"
         }
       ],
       "destination": "/api/ijambo/:id"
@@ -31,7 +31,7 @@
       "destination": "/api/share/:slug"
     },
     {
-      "source": "/((?!assets/).*)",
+      "source": "/((?!api/|assets/).*)",
       "destination": "/index.html"
     }
   ],

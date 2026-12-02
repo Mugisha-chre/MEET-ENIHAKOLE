@@ -19,6 +19,7 @@ export default async function handler(req: Request, res: Response) {
     const png = renderIjamboPng(result.post);
     res.setHeader("Content-Type", "image/png");
     res.setHeader("Content-Length", String(png.length));
+    res.setHeader("Content-Disposition", `inline; filename="ijambo-${id}.png"`);
     res.setHeader("X-Content-Type-Options", "nosniff");
     // The image URL includes the post's updatedAt timestamp. That makes a changed card a new immutable asset,
     // while the unversioned endpoint remains short-lived for old clients and manually tested URLs.

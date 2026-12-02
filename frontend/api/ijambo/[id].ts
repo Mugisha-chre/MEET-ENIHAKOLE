@@ -31,14 +31,17 @@ export default async function handler(req: Request, res: Response) {
   const id = String(rawId || "").trim();
   if (!/^[a-zA-Z0-9_-]{2,100}$/.test(id)) return res.status(404).send("Post not found");
 
-  // The public share route is rewritten to this function for every request. Normal browsers are redirected to
-  // the real SPA route; link unfurlers receive fully rendered metadata without executing React or JavaScript.
+  // Both the legacy /share/ijambo/:id rewrite and the direct /api/ijambo/:id share URL
+  // reach this function. Browsers are sent to the SPA; crawlers receive HTML metadata server-side.
   const viaShare = (Array.isArray(req.query.via) ? req.query.via[0] : req.query.via) === "share";
   const userAgent = String(Array.isArray(req.headers["user-agent"]) ? req.headers["user-agent"][0] : req.headers["user-agent"] || "");
-  const knownCrawler = /WhatsApp|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|meta-externalfetcher|Twitterbot|LinkedInBot|Slackbot|Slack-ImgProxy|TelegramBot|Discordbot|Googlebot|Applebot|SkypeUriPreview|Pinterest|redditbot|vkShare|Iframely|Signal|Viber|Mastodon|Embedly|bot|crawler|spider/i.test(userAgent);
   const looksLikeBrowser = /Mozilla\/5\.0/.test(userAgent) && /(Chrome|CriOS|Safari|Firefox|FxiOS|Edg|OPR)\//.test(userAgent);
-  if (viaShare && looksLikeBrowser && !knownCrawler) {
-    res.setHeader("Cache-Control", "no-store");
+  // WhatsApp's in-app browser UA contains "WhatsApp" as well as Chrome/Safari. Treat a
+  // real browser signature as a visitor even when it is opened from a messaging app;
+  // link-unfurling agents normally do not send a Mozilla browser signature.
+  if (viaShare && looksLikeBrowser) {
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    res.setHeader("Vary", "User-Agent");
     res.redirect(302, `/ijambo/${encodeURIComponent(id)}`);
     return;
   }
@@ -51,6 +54,7 @@ export default async function handler(req: Request, res: Response) {
     if (!result) {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=300");
+      res.setHeader("Vary", "User-Agent");
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
       return res.status(404).send(unavailableHtml(appUrl, id));
     }
@@ -66,9 +70,11 @@ export default async function handler(req: Request, res: Response) {
       post.audio ? `Music: ${post.audio.title || ""}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "",
     ].filter(Boolean);
     const description = descriptionParts.join(" · ").replace(/\s+/g, " ").trim().slice(0, 160);
-    const canonical = `${appUrl}/ijambo/${encodeURIComponent(id)}`;
     const versionValue = post.updatedAt ? new Date(post.updatedAt).getTime() : 0;
     const version = Number.isFinite(versionValue) && versionValue > 0 ? String(versionValue) : "1";
+    // Match og:url to the versioned URL that was actually shared. This lets messaging
+    // platforms treat an edited post as a new preview without changing its stable ID path.
+    const canonical = `${appUrl}/api/ijambo/${encodeURIComponent(id)}?via=share&v=${version}`;
     const image = `${appUrl}/api/ijambo-image/${encodeURIComponent(id)}?v=${version}`;
     const safeTitle = html(title), safeDescription = html(description), safeCanonical = html(canonical), safeImage = html(image);
 
@@ -83,6 +89,7 @@ export default async function handler(req: Request, res: Response) {
     // backend lookup explicit and allows the crawler to retry when the API/database is available.
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Vary", "User-Agent");
     res.setHeader("Retry-After", "30");
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
     return res.status(503).send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Ijambo preview temporarily unavailable</title><meta name="robots" content="noindex,nofollow"></head><body><p>This Ijambo preview is temporarily unavailable. Please retry shortly.</p></body></html>`);

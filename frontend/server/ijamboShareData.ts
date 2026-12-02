@@ -16,9 +16,19 @@ export const IJAMBO_OG_IMAGE_WIDTH = 480;
 export const IJAMBO_OG_IMAGE_HEIGHT = Math.round(1920 * IJAMBO_OG_IMAGE_WIDTH / 1080);
 
 export async function fetchIjamboSharePost(id: string, requestHost?: string): Promise<{ post: SharePost; appUrl: string } | null> {
-  const configuredApiUrl = (process.env.BACKEND_API_URL || process.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
-  if (!configuredApiUrl) throw new Error("Set BACKEND_API_URL on the Vercel project to the Render API base URL.");
-  const apiUrl = configuredApiUrl.endsWith("/api") ? configuredApiUrl : `${configuredApiUrl}/api`;
+  // These preview functions run on Vercel, not on the Render API service. Use the known
+  // production API as a fallback so a missing Vercel env var cannot make crawlers fall
+  // through to index.html's generic Meet Enihakole metadata.
+  const configuredApiUrl = (process.env.BACKEND_API_URL || process.env.API_PUBLIC_URL || "https://meet-enihakole-api.onrender.com/api")
+    .trim().replace(/\/+$/, "");
+  const normalizedApiUrl = configuredApiUrl.endsWith("/api") ? configuredApiUrl : `${configuredApiUrl}/api`;
+  let parsedApiUrl: URL;
+  try { parsedApiUrl = new URL(normalizedApiUrl); }
+  catch { throw new Error("The configured BACKEND_API_URL is not a valid absolute URL."); }
+  if (parsedApiUrl.protocol !== "https:" && parsedApiUrl.hostname !== "localhost" && parsedApiUrl.hostname !== "127.0.0.1") {
+    throw new Error("BACKEND_API_URL must use HTTPS in production.");
+  }
+  const apiUrl = normalizedApiUrl;
   // A sleeping free-tier API can need a moment to wake up, so retry once before treating the preview as unavailable.
   let data: { post?: SharePost } | null = null;
   let lastError: unknown = null;
