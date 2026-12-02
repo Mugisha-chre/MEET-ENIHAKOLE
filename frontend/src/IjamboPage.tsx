@@ -248,9 +248,10 @@ function IjamboPageInner() {
   useEffect(() => {
     const post = activePost;
     if (!post) return;
-    const title = `${post.reference || "Ijambo"} · MEET ENIHAKOLE`;
-    const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
-    const description = `${post.caption || post.text || "A message from MEET ENIHAKOLE"}${music}`.slice(0, 240);
+    const title = String(post.reference || post.caption || post.text || "Ijambo").replace(/\s+/g, " ").trim().slice(0, 120);
+    const pageTitle = `${title} · MEET ENIHAKOLE`;
+    const descriptionParts = [post.text, post.reference ? `— ${post.reference}` : "", post.caption && post.caption !== post.text ? post.caption : "", post.audio ? `Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : ""].filter(Boolean);
+    const description = descriptionParts.join(" · ").replace(/\s+/g, " ").trim().slice(0, 160);
     const url = `${window.location.origin}/ijambo/${encodeURIComponent(post.id)}`;
     const updated = post.updatedAt ? new Date(post.updatedAt).getTime() : 1;
     const image = `${window.location.origin}/api/ijambo-image/${encodeURIComponent(post.id)}?v=${Number.isFinite(updated) && updated > 0 ? updated : 1}`;
@@ -262,22 +263,27 @@ function IjamboPageInner() {
     const entries: Array<[string, "name" | "property", string, string]> = [
       ['meta[name="description"]', "name", "description", description],
       ['meta[property="og:type"]', "property", "og:type", "article"],
+      ['meta[property="og:site_name"]', "property", "og:site_name", "MEET ENIHAKOLE"],
       ['meta[property="og:title"]', "property", "og:title", title],
       ['meta[property="og:description"]', "property", "og:description", description],
       ['meta[property="og:url"]', "property", "og:url", url],
       ['meta[property="og:image"]', "property", "og:image", image],
-      ['meta[property="og:image:width"]', "property", "og:image:width", "720"],
-      ['meta[property="og:image:height"]', "property", "og:image:height", "1280"],
+      ['meta[property="og:image:secure_url"]', "property", "og:image:secure_url", image],
+      ['meta[property="og:image:type"]', "property", "og:image:type", "image/png"],
+      ['meta[property="og:image:width"]', "property", "og:image:width", "480"],
+      ['meta[property="og:image:height"]', "property", "og:image:height", "853"],
+      ['meta[property="og:image:alt"]', "property", "og:image:alt", title],
       ['meta[name="twitter:card"]', "name", "twitter:card", "summary_large_image"],
       ['meta[name="twitter:title"]', "name", "twitter:title", title],
       ['meta[name="twitter:description"]', "name", "twitter:description", description],
       ['meta[name="twitter:image"]', "name", "twitter:image", image],
+      ['meta[name="twitter:url"]', "name", "twitter:url", url],
     ];
     const priorTitle = document.title;
     const prior = entries.map(([selector]) => [selector, document.head.querySelector<HTMLMetaElement>(selector)?.content ?? null] as const);
     const canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     const priorCanonical = canonical?.href ?? null;
-    document.title = title;
+    document.title = pageTitle;
     entries.forEach(([selector, attribute, key, value]) => { ensureMeta(selector, attribute, key).content = value; });
     const canonicalLink = canonical || document.createElement("link");
     canonicalLink.rel = "canonical"; canonicalLink.href = url;
@@ -451,21 +457,20 @@ function IjamboPageInner() {
     setSaved((current) => { const has = current.includes(id); const next = has ? current.filter((v) => v !== id) : [...current, id]; writeList(SAVES_KEY, next); toast(has ? "Removed from saved" : "Saved to your collection"); return next; });
   }, []);
   const share = useCallback(async (post: IjamboPost) => {
-    // /share/ijambo/<id> always reaches the preview function, so WhatsApp gets this post's own card as the thumbnail; people still land in the app.
-    const url = `${window.location.origin}/share/ijambo/${encodeURIComponent(post.id)}`;
+    // Keep a stable per-post path, and change only the version query when the post is edited so messaging apps can fetch a fresh preview.
+    const stamp = post.updatedAt ? new Date(post.updatedAt).getTime() : 1;
+    const version = Number.isFinite(stamp) && stamp > 0 ? stamp : 1;
+    const url = `${window.location.origin}/share/ijambo/${encodeURIComponent(post.id)}?v=${version}`;
     const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
     const text = `“${post.text}”${post.reference ? ` — ${post.reference}` : ""}${music}`;
-    // Warm the preview (wakes the API and renders/caches the card image) while the share sheet is open, so WhatsApp finds it ready.
+    // Render/cache this exact post card before the operating-system share sheet opens.
     try {
-      const stamp = post.updatedAt ? new Date(post.updatedAt).getTime() : 1;
-      const version = Number.isFinite(stamp) && stamp > 0 ? stamp : 1;
       void fetch(`/api/ijambo-image/${encodeURIComponent(post.id)}?v=${version}`, { cache: "no-store", keepalive: true }).catch(() => undefined);
-      void fetch(`/api/ijambo/${encodeURIComponent(post.id)}`, { cache: "no-store", keepalive: true }).catch(() => undefined);
     } catch { /* preview warm-up is best effort */ }
     try {
-      if (navigator.share) { await navigator.share({ title: "Ijambo · Ijambo ry’Imana", text, url }); return; }
-      await navigator.clipboard.writeText(`${text}\n${url}`); toast("Verse link copied");
-    } catch (error) { if ((error as Error)?.name !== "AbortError") { try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("Verse link copied"); } catch { toast("Could not share right now"); } } }
+      if (navigator.share) { await navigator.share({ title: post.reference || post.text.slice(0, 80) || "Ijambo", text, url }); return; }
+      await navigator.clipboard.writeText(`${text}\n${url}`); toast("Ijambo link copied");
+    } catch (error) { if ((error as Error)?.name !== "AbortError") { try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("Ijambo link copied"); } catch { toast("Could not share right now"); } } }
   }, []);
 
   const editPost = useCallback((post: IjamboPost) => setEditingPost(post), []);

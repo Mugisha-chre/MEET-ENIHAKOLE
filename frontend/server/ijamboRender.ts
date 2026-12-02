@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveIjamboBackground } from "../shared/ijamboBackgrounds.js";
+import { IJAMBO_OG_IMAGE_WIDTH, type SharePost } from "./ijamboShareData.js";
 
 type TextLayer = {
   id?: string; type?: "text" | "circle" | "rectangle" | "square"; source?: "reference" | "caption" | "tags";
@@ -10,16 +11,10 @@ type TextLayer = {
   shapeWidth?: number; shapeHeight?: number; shapeOpacity?: number;
   style?: { fontFamily?: string; fontSize?: number; color?: string; align?: string; weight?: string };
 };
-type SharePost = {
-  id: string; text?: string; reference?: string; caption?: string; backgroundId?: string;
-  layers?: TextLayer[]; creatorName?: string; updatedAt?: string | Date;
-  audio?: { title?: string; artist?: string };
-};
 
 // The Ijambo card is a 9:16 stage (same as the in-app post card), so the share image uses the same shape and the same layer coordinates.
 const WIDTH = 1080;
 const HEIGHT = 1920;
-const OUTPUT_WIDTH = 720;
 const xml = (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
   .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 const validColor = (value: string, fallback: string) => /^#[\da-f]{6}$/i.test(value) ? value : fallback;
@@ -214,33 +209,6 @@ let cachedFonts: string[] | null = null;
 export function renderIjamboPng(post: SharePost): Buffer {
   const svg = buildIjamboSvg(post);
   cachedFonts ||= fontFiles();
-  return new Resvg(svg, { fitTo: { mode: "width", value: OUTPUT_WIDTH }, font: { fontFiles: cachedFonts, loadSystemFonts: cachedFonts.length === 0, defaultFontFamily: "Manrope" } }).render().asPng();
+  return new Resvg(svg, { fitTo: { mode: "width", value: IJAMBO_OG_IMAGE_WIDTH }, font: { fontFiles: cachedFonts, loadSystemFonts: cachedFonts.length === 0, defaultFontFamily: "Manrope" } }).render().asPng();
 }
 
-export async function fetchIjamboSharePost(id: string, requestHost?: string): Promise<{ post: SharePost; appUrl: string } | null> {
-  const configuredApiUrl = (process.env.BACKEND_API_URL || process.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
-  if (!configuredApiUrl) throw new Error("Set BACKEND_API_URL on the Vercel project to the Render API base URL.");
-  const apiUrl = configuredApiUrl.endsWith("/api") ? configuredApiUrl : `${configuredApiUrl}/api`;
-  // A sleeping free-tier API can need a moment to wake up, so try twice before giving up (the post itself returning 404 is final).
-  let data: { post?: SharePost } | null = null;
-  let lastError: unknown = null;
-  for (const timeout of [7000, 7000]) {
-    try {
-      const response = await fetch(`${apiUrl}/ijambo/${encodeURIComponent(id)}/share-data`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
-      if (response.status === 404) return null;
-      if (!response.ok) throw new Error(`share-data ${response.status}`);
-      data = await response.json() as { post?: SharePost };
-      break;
-    } catch (error) { lastError = error; }
-  }
-  if (!data) throw lastError instanceof Error ? lastError : new Error("share-data unavailable");
-  if (!data.post) return null;
-  const configuredSiteUrl = (process.env.PUBLIC_SITE_URL || process.env.FRONTEND_APP_URL || "").trim().replace(/\/+$/, "");
-  const siteUrl = /^https:\/\//i.test(configuredSiteUrl) ? configuredSiteUrl : "";
-  const vercelHost = (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || "meet-enihakole.vercel.app").replace(/^https?:\/\//, "").split("/")[0];
-  // Prefer the host the crawler actually used so og:image/og:url never point at a host that redirects (WhatsApp does not follow image redirects reliably).
-  const cleanHost = String(requestHost || "").trim().toLowerCase();
-  const requestUrl = /^[a-z0-9.-]+(?::\d+)?$/.test(cleanHost) && !/^(localhost|127\.|0\.0\.0\.0)/.test(cleanHost) ? `https://${cleanHost}` : "";
-  const appUrl = requestUrl || siteUrl || `https://${vercelHost}`;
-  return { post: data.post, appUrl };
-}

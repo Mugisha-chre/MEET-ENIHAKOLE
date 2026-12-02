@@ -1,0 +1,44 @@
+export type ShareTextLayer = {
+  id?: string; type?: "text" | "circle" | "rectangle" | "square"; source?: "reference" | "caption" | "tags";
+  text?: string; x?: number; y?: number; scale?: number; rotation?: number;
+  shapeWidth?: number; shapeHeight?: number; shapeOpacity?: number;
+  style?: { fontFamily?: string; fontSize?: number; color?: string; align?: string; weight?: string };
+};
+
+export type SharePost = {
+  id: string; text?: string; reference?: string; caption?: string; backgroundId?: string;
+  layers?: ShareTextLayer[]; creatorName?: string; updatedAt?: string | Date;
+  audio?: { title?: string; artist?: string };
+};
+
+// Social-preview artwork keeps the same portrait shape as the published Ijambo card.
+export const IJAMBO_OG_IMAGE_WIDTH = 480;
+export const IJAMBO_OG_IMAGE_HEIGHT = Math.round(1920 * IJAMBO_OG_IMAGE_WIDTH / 1080);
+
+export async function fetchIjamboSharePost(id: string, requestHost?: string): Promise<{ post: SharePost; appUrl: string } | null> {
+  const configuredApiUrl = (process.env.BACKEND_API_URL || process.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+  if (!configuredApiUrl) throw new Error("Set BACKEND_API_URL on the Vercel project to the Render API base URL.");
+  const apiUrl = configuredApiUrl.endsWith("/api") ? configuredApiUrl : `${configuredApiUrl}/api`;
+  // A sleeping free-tier API can need a moment to wake up, so retry once before treating the preview as unavailable.
+  let data: { post?: SharePost } | null = null;
+  let lastError: unknown = null;
+  for (const timeout of [7000, 7000]) {
+    try {
+      const response = await fetch(`${apiUrl}/ijambo/${encodeURIComponent(id)}/share-data`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeout) });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`share-data ${response.status}`);
+      data = await response.json() as { post?: SharePost };
+      break;
+    } catch (error) { lastError = error; }
+  }
+  if (!data) throw lastError instanceof Error ? lastError : new Error("share-data unavailable");
+  if (!data.post) return null;
+  const configuredSiteUrl = (process.env.PUBLIC_SITE_URL || process.env.FRONTEND_APP_URL || "").trim().replace(/\/+$/, "");
+  const siteUrl = /^https:\/\//i.test(configuredSiteUrl) ? configuredSiteUrl : "";
+  const vercelHost = (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || "meet-enihakole.vercel.app").replace(/^https?:\/\//, "").split("/")[0];
+  // Prefer the host the crawler actually used so image and canonical URLs do not need a cross-domain redirect.
+  const cleanHost = String(requestHost || "").trim().toLowerCase();
+  const requestUrl = /^[a-z0-9.-]+(?::\d+)?$/.test(cleanHost) && !/^(localhost|127\.|0\.0\.0\.0)/.test(cleanHost) && !cleanHost.endsWith(".onrender.com") ? `https://${cleanHost}` : "";
+  const appUrl = requestUrl || siteUrl || `https://${vercelHost}`;
+  return { post: data.post, appUrl };
+}
