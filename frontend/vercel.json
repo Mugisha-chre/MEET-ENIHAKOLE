@@ -6,7 +6,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*(WhatsApp|Messages|iMessage|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Pinterest|vkShare|Iframely|Signal|Viber|Embedly|Mastodon|redditbot|bot|crawler|spider|Googlebot|Bingbot).*"
+          "value": ".*(WhatsApp|Messages|iMessage|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Pinterest|vkShare|Iframely|Signal|Viber|Embedly|Mastodon|redditbot|bot|crawler|spider|Googlebot|Bingbot|meta-externalfetcher|Instagram|FBAN|FBAV|Google-PageRenderer|bingpreview|Teams|MicrosoftPreview|Slack-ImgProxy|WhatsApp).*"
         }
       ],
       "destination": "/api/ijambo/:id"
@@ -94,5 +94,15 @@
         }
       ]
     }
-  ]
+  ],
+  "functions": {
+    "api/ijambo-image/[id].ts": {
+      "maxDuration": 20,
+      "memory": 1024,
+      "includeFiles": "server/fonts/**"
+    },
+    "api/ijambo/[id].ts": {
+      "maxDuration": 20
+    }
+  }
 }

@@ -19,6 +19,7 @@ export default async function handler(req: Request, res: Response) {
     return res.status(200).send(png);
   } catch (error) {
     console.error("[ijambo-image] render failed", error instanceof Error ? error.message : "unknown");
+    res.setHeader("Cache-Control", "no-store");
     return res.status(503).send("Image temporarily unavailable");
   }
 }

@@ -266,8 +266,8 @@ function IjamboPageInner() {
       ['meta[property="og:description"]', "property", "og:description", description],
       ['meta[property="og:url"]', "property", "og:url", url],
       ['meta[property="og:image"]', "property", "og:image", image],
-      ['meta[property="og:image:width"]', "property", "og:image:width", "1080"],
-      ['meta[property="og:image:height"]', "property", "og:image:height", "1350"],
+      ['meta[property="og:image:width"]', "property", "og:image:width", "720"],
+      ['meta[property="og:image:height"]', "property", "og:image:height", "1280"],
       ['meta[name="twitter:card"]', "name", "twitter:card", "summary_large_image"],
       ['meta[name="twitter:title"]', "name", "twitter:title", title],
       ['meta[name="twitter:description"]', "name", "twitter:description", description],
@@ -454,6 +454,13 @@ function IjamboPageInner() {
     const url = `${window.location.origin}/ijambo/${encodeURIComponent(post.id)}`;
     const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
     const text = `“${post.text}” — ${post.reference}${music}`;
+    // Warm the preview (wakes the API and renders/caches the card image) while the share sheet is open, so WhatsApp finds it ready.
+    try {
+      const stamp = post.updatedAt ? new Date(post.updatedAt).getTime() : 1;
+      const version = Number.isFinite(stamp) && stamp > 0 ? stamp : 1;
+      void fetch(`/api/ijambo-image/${encodeURIComponent(post.id)}?v=${version}`, { cache: "no-store", keepalive: true }).catch(() => undefined);
+      void fetch(`/api/ijambo/${encodeURIComponent(post.id)}`, { cache: "no-store", keepalive: true }).catch(() => undefined);
+    } catch { /* preview warm-up is best effort */ }
     try {
       if (navigator.share) { await navigator.share({ title: "Ijambo · Ijambo ry’Imana", text, url }); return; }
       await navigator.clipboard.writeText(`${text}\n${url}`); toast("Verse link copied");

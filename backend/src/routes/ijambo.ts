@@ -123,13 +123,16 @@ router.get("/", async (req, res) => {
 router.get("/:id/share-data", async (req, res) => {
   const postId = getSafePostId(req);
   if (!postId) return res.status(404).json({ error: "Post not found." });
-  const post = await IjamboPost.findById(postId).lean();
-  if (!post) return res.status(404).json({ error: "Post not found." });
-  const [likeCount, audio] = await Promise.all([
-    IjamboLike.countDocuments({ post: post._id }),
-    post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration").lean() : null,
-  ]);
-  return res.json({ post: postJson(post, likeCount, false, audio) });
+  try {
+    const post = await IjamboPost.findById(postId).lean();
+    if (!post) return res.status(404).json({ error: "Post not found." });
+    const [likeCount, audio] = await Promise.all([
+      IjamboLike.countDocuments({ post: post._id }),
+      post.audioId ? IjamboAudio.findOne({ _id: post.audioId }).select("title artist tags genre moods suggestedStart coverUrl audioUrl duration").lean() : null,
+    ]);
+    res.setHeader("Cache-Control", "public, max-age=30");
+    return res.json({ post: postJson(post, likeCount, false, audio) });
+  } catch { return res.status(503).json({ error: "Preview data unavailable." }); }
 });
 
 router.get("/:id", async (req, res) => {
