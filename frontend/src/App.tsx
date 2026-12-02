@@ -628,6 +628,7 @@ export default function App() {
         <Route path="/admin" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>{user?.isAdmin ? <AdminCenterPage /> : <Navigate to="/" replace />}</AppShell>} />
         <Route path="/auth/verify" element={<AuthVerifyPage />} />
         <Route path="/share/:slug" element={<ShareRedirect />} />
+        <Route path="/share/ijambo/:postId" element={<IjamboShareRedirect />} />
         <Route path="/meeting/:slug" element={<MeetingPage />} />
         <Route path="/room/:slug" element={null} />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -3298,6 +3299,12 @@ function MicOffBadge({ participant, onToggle, speaking = false }: { participant:
   }
   if (micOn) return null;
   return <span className="mic-off-badge" title="Microphone is off" aria-label="Microphone is off"><MicOff size={13}/></span>;
+}
+
+function IjamboShareRedirect() {
+  // Fallback when a shared Ijambo link reaches the SPA directly (dev server): open the post in the feed.
+  const { postId = "" } = useParams();
+  return <Navigate to={`/ijambo/${encodeURIComponent(postId)}`} replace />;
 }
 
 function ShareRedirect() {

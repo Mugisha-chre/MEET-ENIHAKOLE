@@ -1,13 +1,24 @@
 import { fetchIjamboSharePost } from "../../server/ijamboRender.js";
 
 type Request = { headers: Record<string, string | string[] | undefined>; query: Record<string, string | string[] | undefined> };
-type Response = { status: (code: number) => Response; setHeader: (key: string, value: string) => void; send: (body: string) => void };
+type Response = { status: (code: number) => Response; setHeader: (key: string, value: string) => void; send: (body: string) => void; redirect: (code: number, url: string) => void };
 const html = (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 export default async function handler(req: Request, res: Response) {
   const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
   const id = String(rawId || "").trim();
   if (!/^[a-zA-Z0-9_-]{2,100}$/.test(id)) return res.status(404).send("Post not found");
+  // Shared links (/share/ijambo/<id>) always reach this function. Real browsers go straight into the app; WhatsApp and any other
+  // link unfurler (anything that is not a normal browser, including an unknown or empty user agent) gets the post-specific preview page.
+  const viaShare = (Array.isArray(req.query.via) ? req.query.via[0] : req.query.via) === "share";
+  const userAgent = String(Array.isArray(req.headers["user-agent"]) ? req.headers["user-agent"][0] : req.headers["user-agent"] || "");
+  const knownCrawler = /WhatsApp|facebookexternalhit|facebookcatalog|Facebot|meta-externalagent|meta-externalfetcher|Twitterbot|LinkedInBot|Slackbot|Slack-ImgProxy|TelegramBot|Discordbot|Googlebot|Applebot|SkypeUriPreview|Pinterest|redditbot|vkShare|Iframely|Signal|Viber|Mastodon|Embedly|bot|crawler|spider/i.test(userAgent);
+  const looksLikeBrowser = /Mozilla\/5\.0/.test(userAgent) && /(Chrome|CriOS|Safari|Firefox|FxiOS|Edg|OPR)\//.test(userAgent);
+  if (viaShare && looksLikeBrowser && !knownCrawler) {
+    res.setHeader("Cache-Control", "no-store");
+    res.redirect(302, `/ijambo/${encodeURIComponent(id)}`);
+    return;
+  }
   try {
     const hostValue = req.headers["x-forwarded-host"] || req.headers.host || "";
     const host = (Array.isArray(hostValue) ? hostValue[0] : hostValue).split(",")[0].trim();
@@ -17,7 +28,7 @@ export default async function handler(req: Request, res: Response) {
     const title = `${post.reference || "Ijambo"} · MEET ENIHAKOLE`;
     const music = post.audio ? ` · Music: ${post.audio.title || ""}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
     const description = `${post.caption || post.text || "A message from MEET ENIHAKOLE"}${music}`.slice(0, 240);
-    const url = `${appUrl}/ijambo/${encodeURIComponent(id)}`;
+    const url = viaShare ? `${appUrl}/share/ijambo/${encodeURIComponent(id)}` : `${appUrl}/ijambo/${encodeURIComponent(id)}`;
     const versionValue = post.updatedAt ? new Date(post.updatedAt).getTime() : 0;
     const version = Number.isFinite(versionValue) && versionValue > 0 ? String(versionValue) : "1";
     const image = `${appUrl}/api/ijambo-image/${encodeURIComponent(id)}?v=${version}`;

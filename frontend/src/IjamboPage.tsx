@@ -451,9 +451,10 @@ function IjamboPageInner() {
     setSaved((current) => { const has = current.includes(id); const next = has ? current.filter((v) => v !== id) : [...current, id]; writeList(SAVES_KEY, next); toast(has ? "Removed from saved" : "Saved to your collection"); return next; });
   }, []);
   const share = useCallback(async (post: IjamboPost) => {
-    const url = `${window.location.origin}/ijambo/${encodeURIComponent(post.id)}`;
+    // /share/ijambo/<id> always reaches the preview function, so WhatsApp gets this post's own card as the thumbnail; people still land in the app.
+    const url = `${window.location.origin}/share/ijambo/${encodeURIComponent(post.id)}`;
     const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
-    const text = `“${post.text}” — ${post.reference}${music}`;
+    const text = `“${post.text}”${post.reference ? ` — ${post.reference}` : ""}${music}`;
     // Warm the preview (wakes the API and renders/caches the card image) while the share sheet is open, so WhatsApp finds it ready.
     try {
       const stamp = post.updatedAt ? new Date(post.updatedAt).getTime() : 1;

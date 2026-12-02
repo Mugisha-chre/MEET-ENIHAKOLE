@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/share/ijambo/:id",
+      "destination": "/api/ijambo/:id?via=share"
+    },
+    {
       "source": "/ijambo/:id",
       "has": [
         {
