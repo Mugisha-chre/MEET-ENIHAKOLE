@@ -5678,22 +5678,26 @@ button.profile-edit-field-row:hover { border-color: rgba(214,160,178,.6); backgr
 @media (max-width: 520px) { .ij-color-quick button { width: 17px; height: 17px; } .ij-color-quick { gap: 6px; } }
 @media (max-height: 680px) { .ij-color-quick { gap: 5px; } .ij-color-quick button { width: 16px; height: 16px; } }
 
-/* Same corner rounding as the buttons used across the rest of the app (11px buttons, 10px icon buttons). */
-.ij-studio-immersive .ij-studio-preview-btn, .ij-studio-immersive .ij-studio-publish-btn { border-radius: 11px; }
-.ij-studio-immersive .ij-studio-toolbar > button { border-radius: 10px; }
-.ij-studio-immersive .ij-studio-toptools > button { border-radius: 10px; }
-.ij-tool-sheet > header > button, .ij-audio-sheet > header > button { border-radius: 10px; }
-.ij-background-categories button, .ij-audio-filter-tabs button, .ij-audio-chips button, .ij-trim-style-row button { border-radius: 10px; }
-.ij-audio-search { border-radius: 11px; }
-.ij-audio-search button { border-radius: 8px; }
-.ij-audio-track-row button, .ij-audio-track-row .ij-audio-select { border-radius: 10px; }
-.ij-audio-featured-card > button { border-radius: 10px; }
-.ij-audio-pagination button { border-radius: 10px; }
-.ij-trim-header > button:first-child, .ij-trim-playrow > button { border-radius: 10px; }
-.ij-trim-header .ij-trim-done, .ij-trim-playrow select { border-radius: 11px; }
-.ij-preview-publish-panel button, .ij-empty-state button { border-radius: 11px; }
-.ij-studio-saved { border-radius: 11px; }
-.ij-studio-music-chip, .ij-published-music { border-radius: 12px; }
+/* Fully rounded (pill) buttons and chips across the creator, matching the app-wide pill style. */
+.ij-studio-immersive .ij-studio-preview-btn, .ij-studio-immersive .ij-studio-publish-btn { border-radius: 999px; }
+.ij-studio-immersive .ij-studio-toolbar > button { border-radius: 50%; }
+.ij-studio-immersive .ij-studio-toptools > button { border-radius: 20px; }
+.ij-tool-sheet > header > button, .ij-audio-sheet > header > button { border-radius: 50%; }
+.ij-background-categories button, .ij-audio-filter-tabs button, .ij-audio-chips button, .ij-trim-style-row button { border-radius: 999px; }
+.ij-audio-search { border-radius: 999px; }
+.ij-audio-search button { border-radius: 50%; }
+.ij-audio-track-row button, .ij-audio-track-row .ij-audio-select { border-radius: 50%; }
+.ij-audio-featured-card > button { border-radius: 50%; }
+.ij-audio-pagination button { border-radius: 999px; }
+.ij-trim-header > button:first-child, .ij-trim-playrow > button { border-radius: 50%; }
+.ij-trim-header .ij-trim-done, .ij-trim-playrow select { border-radius: 999px; }
+.ij-preview-publish-panel button, .ij-empty-state button { border-radius: 999px; }
+.ij-studio-saved { border-radius: 999px; }
+.ij-text-layer-actions button { border-radius: 999px; }
+.ij-editor-label textarea, .ij-details-fields input, .ij-details-fields textarea, .ij-editor-controls select { border-radius: 14px; }
+.ij-shape-options button { border-radius: 16px; }
+.ij-studio-music-chip:not(.is-sticker), .ij-published-music:not(.is-sticker), .ij-trim-preview-canvas > .ij-trim-chip:not(.is-sticker) { border-radius: 999px; }
+.ij-studio-music-chip.is-sticker, .ij-published-music.is-sticker, .ij-trim-preview-canvas > .ij-trim-chip.is-sticker { border-radius: 14px; }
 
 /* ----- Light theme for the creator / editor (dark theme above is untouched) ----- */
 :root[data-theme="light"] .ij-studio-immersive { color: #35212a; background: #fbf7f2; }
@@ -5794,3 +5798,31 @@ button.profile-edit-field-row:hover { border-color: rgba(214,160,178,.6); backgr
 .ij-trim-preview-canvas > .ij-trim-chip > span:not(.ij-mini-eq) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .ij-trim-preview-canvas > .ij-trim-chip .ij-mini-eq { align-self: center; }
 .ij-trim-preview-canvas > .ij-trim-chip.is-sticker .ij-mini-eq { align-self: flex-start; }
+
+
+/* ===== App-wide modern pill shapes: buttons, tabs, selects, tags and chips are fully rounded ===== */
+.button, .button-small, .button-join-small, .button-full,
+.sidebar-signin-button, .sidebar-signout, .sidebar-theme-switch, .profile-sheet-action,
+.filter-open-button, .meeting-edit-button, .room-tip-action, .text-entry-back, .text-entry-save,
+.segmented-filter, .segmented-filter button, .auth-tabs, .auth-tabs button,
+.prayer-filter-choices button, .moderator-request-banner > button, .room-private-notice > button,
+.admin-action-button, .admin-danger-button, .admin-row-actions button, .admin-user-row > button,
+.admin-pagination button, .admin-inline-error button, .admin-user-controls .admin-user-buttons > button,
+.admin-modal header button, .admin-search, .admin-filter-select,
+.meeting-notes-toolbar button, .meeting-notes-conflict-actions button, .meeting-notes-archive-error button,
+.cselect-trigger, .field-label select, .custom-picker-trigger,
+.people-person-actions > button, .people-host-tag, .people-you-tag,
+.raised-hand-badge, .speaker-badge, .mic-off-badge, .mic-control-badge,
+.screen-annotate-toolbar button, .fullscreen-fallback-prompt button, .background-meeting-dock button,
+.video-quality-menu > header > button, .room-leave-button, .hero-pill { border-radius: 999px; }
+/* Square icon buttons become circles. */
+.icon-button, .icon-button-bordered, .room-icon-button, .room-control-button { border-radius: 999px; }
+/* Navigation rows and larger surfaces keep a soft, generous corner instead of a full pill. */
+.side-link { border-radius: 16px; }
+.reaction-picker { border-radius: 22px; }
+.reaction-picker button { border-radius: 50%; }
+.cselect-menu { border-radius: 16px; }
+.cselect-option { border-radius: 12px; }
+.conference-stage .lk-button { border-radius: 999px; }
+.room-device-menu button, .people-more-popover button { border-radius: 12px; }
+.video-quality-options > button, .rs-quality .video-quality-options > button { border-radius: 14px; }
