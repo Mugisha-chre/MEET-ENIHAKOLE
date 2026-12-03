@@ -5827,7 +5827,7 @@ button.profile-edit-field-row:hover { border-color: rgba(214,160,178,.6); backgr
 .room-device-menu button, .people-more-popover button { border-radius: 12px; }
 .video-quality-options > button, .rs-quality .video-quality-options > button { border-radius: 14px; }
 
-/* ===== Round 27: sidebar theme switch, bottom nav, Ijambo profile, filter modal, phone scroll indicator ===== */
+/* ===== Round 27/28: sidebar theme switch, bottom nav, Ijambo profile, filter modal, native scrollbar ===== */
 /* Side menu theme switch: shorter card, fully round sun/moon badge. */
 @media (max-width: 720px) {
   .sidebar-theme-switch { gap: 10px; padding: 5px 12px 5px 5px; border-radius: 999px; }
@@ -5836,37 +5836,52 @@ button.profile-edit-field-row:hover { border-color: rgba(214,160,178,.6); backgr
   .sidebar-theme-text b { font-size: 12.5px; line-height: 1.2; }
   .sidebar-theme-text small { font-size: 10.5px; line-height: 1.2; }
 }
-/* Bottom nav sits a few px lower; Install app stays on the same line; buttons and highlight share one vertical centre. */
+/* Bottom nav sits a few px lower; Install app stays on the same line; everything shares one vertical centre. */
 @media (max-width: 720px) {
   .mobile-pill-nav { bottom: calc(-12px + env(safe-area-inset-bottom, 0px)); }
   .pwa-install:not(.pwa-install-no-nav) { bottom: calc(11px + env(safe-area-inset-bottom, 0px)) !important; }
-  .mpn-thumb { top: calc(50% - 21px); }
   .mpn-item, .mpn-create { margin: 0; align-self: center; }
   .mpn-item svg, .mpn-create svg { display: block; }
-  /* Icon and label turn white only once the highlight has arrived, so the highlight edge never cuts through white text. */
-  .mpn-item { transition: color .12s ease .08s; }
-  .mpn-item.mpn-item-active span { animation: mpn-label .14s ease-out .1s backwards; }
-  /* Ijambo page: the bar keeps one look on arrival (no blur toggling), so nothing flashes. */
+  /* Instant active state: the active link paints its own highlight and white text in the same frame as the tap (no slide, no colour fade). */
+  .mpn-thumb { display: none; }
+  .mpn-item { transition: none; }
+  .mpn-item.mpn-item-active { background: linear-gradient(145deg, var(--mpn-accent-2), var(--mpn-accent)); box-shadow: 0 3px 9px rgba(143, 33, 65, .35); }
+  .mpn-item.mpn-item-active, .mpn-item.mpn-item-active svg, .mpn-item.mpn-item-active span { color: #fff; }
+  .mpn-item.mpn-item-active span { animation: none; }
+  .mpn-item:active svg { transform: none; }
   .mpn-pill { transition: none; }
 }
-/* Ijambo profile circle (phones): same size and primary look as the top bar profile. */
+/* Ijambo profile circle (phones): exactly the top bar profile button (same ring, size and avatar). */
 @media (max-width: 720px) {
-  .ij-profile-float { width: 48px; height: 48px; }
-  .ij-profile-float .profile-trigger-circle, .ij-profile-login { box-sizing: border-box; width: 48px; height: 48px; padding: 3px; border: 2px solid rgba(255,255,255,.3); background: #8f2141; }
-  .ij-profile-float .profile-trigger-circle .profile-avatar, .ij-profile-float .profile-trigger-circle .profile-photo.profile-avatar { width: 38px; height: 38px; }
-  .ij-profile-float .profile-trigger-circle:hover, .ij-profile-float .profile-trigger-circle.profile-trigger-open { background: #8f2141; border-color: rgba(255,255,255,.45); }
+  .ij-profile-float { width: auto; height: auto; }
+  .ij-profile-float .profile-trigger-circle { box-sizing: border-box; display: flex; align-items: center; justify-content: center; width: auto; height: auto; padding: 3px; gap: 0; border: 2px solid #a62b4d; border-radius: 50%; background: var(--bg); color: inherit; }
+  :root[data-theme="light"] .ij-profile-float .profile-trigger-circle { border-color: #8f2141; }
+  .ij-profile-float .profile-trigger-circle .profile-avatar, .ij-profile-float .profile-trigger-circle .profile-photo.profile-avatar { width: 38px; height: 38px; border-radius: 50%; }
+  .ij-profile-float .profile-trigger-circle:hover, .ij-profile-float .profile-trigger-circle.profile-trigger-open { background: var(--bg); border-color: #a62b4d; }
+  :root[data-theme="light"] .ij-profile-float .profile-trigger-circle:hover, :root[data-theme="light"] .ij-profile-float .profile-trigger-circle.profile-trigger-open { border-color: #8f2141; }
+  .ij-profile-login { box-sizing: border-box; width: 48px; height: 48px; padding: 0; border: 2px solid #a62b4d; background: var(--bg); color: inherit; }
+  :root[data-theme="light"] .ij-profile-login { border-color: #8f2141; }
   .ij-profile-mode .ij-owner-tools { top: calc(72px + env(safe-area-inset-top, 0px)); }
   .ij-create.ij-create-desktop { display: none; }
 }
 /* Filter sheet: arrow and label share one line. */
 .prayer-filter-line { display: inline-flex; align-items: center; gap: 7px; }
 .prayer-filter-choices button svg { margin-bottom: 0; }
-/* Phone browser tab: scroll indicator starts under the top bar (native page scrollbar hidden there). */
-.page-scroll-indicator { display: none; }
-@media (max-width: 720px) and (display-mode: browser) {
-  html:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh) { scrollbar-width: none; -ms-overflow-style: none; }
-  html:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh)::-webkit-scrollbar { display: none; width: 0; height: 0; }
-  html:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh) .page-scroll-indicator { display: block; position: fixed; z-index: 19; right: 2px; top: calc(62px + env(safe-area-inset-top, 0px)); bottom: env(safe-area-inset-bottom, 0px); width: 6px; pointer-events: none; opacity: 0; transition: opacity .3s ease .5s; }
-  html.is-scrolling:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh) .page-scroll-indicator { opacity: 1; transition: opacity .12s ease; }
-  .page-scroll-indicator > span { display: block; width: 100%; height: 0; border-radius: 99px; background: #8f2141; will-change: transform; }
+.prayer-filter-choices button { min-height: 48px; }
+/* Scrollbars: native, flat, dark red, flush with the screen edge, always painted so they react instantly. */
+html *::-webkit-scrollbar-thumb { border: 0; border-radius: 0; background: #8f2141; }
+html *::-webkit-scrollbar-thumb:hover { background: #a92b4e; }
+html *::-webkit-scrollbar-track { background: transparent; }
+html *::-webkit-scrollbar { width: 10px; height: 10px; }
+@media (max-width: 720px) {
+  html, html * { scrollbar-width: thin; scrollbar-color: #8f2141 transparent; }
+  html *::-webkit-scrollbar { width: 6px; height: 6px; }
+  html *::-webkit-scrollbar-thumb { background: #8f2141; border: 0; border-radius: 0; }
 }
+/* Recorded prayers loading: minimal, calm placeholder cards. */
+.audio-card-skeleton .audio-card-stage { min-height: 132px; display: grid; align-content: center; }
+.audio-card-skeleton .audio-card-body { display: grid; justify-items: center; gap: 12px; }
+.audio-card-skeleton .audio-skel-icon { margin-bottom: 0; }
+.audio-card-skeleton .audio-skel { animation-duration: 1.6s; }
+/* Ijambo create-post opening: short loading cover. */
+.ij-creator-loading { position: absolute; inset: 0; z-index: 31; }

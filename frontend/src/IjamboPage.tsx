@@ -125,6 +125,8 @@ function IjamboPageInner() {
   const [studioOpen, setStudioOpen] = useState(false);
   const [canCreate, setCanCreate] = useState(false);
   const [meetingCreator, setMeetingCreator] = useState(false);
+  const [creatorLoading, setCreatorLoading] = useState(false);
+  const creatorTimer = useRef(0);
   const [currentUserId, setCurrentUserId] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [editingPost, setEditingPost] = useState<IjamboPost | null>(null);
@@ -227,10 +229,18 @@ function IjamboPageInner() {
   // The bottom "+" (for people who cannot create meetings) opens the post creator, also when it was tapped on another page first.
   useEffect(() => {
     const flags = window as unknown as { __ijamboCreatePending?: boolean };
-    const open = () => { flags.__ijamboCreatePending = false; if (getRegisteredAuthToken()) setStudioOpen(true); };
+    // A short loading cover (about 1.5s) while the creator is prepared; the creator code is fetched in the background meanwhile.
+    // The request stays pending until it fires, so it survives the page being re-mounted by a route change.
+    const open = () => {
+      if (!getRegisteredAuthToken()) { flags.__ijamboCreatePending = false; return; }
+      if (creatorTimer.current) return;
+      void import("./IjamboStudio");
+      setCreatorLoading(true);
+      creatorTimer.current = window.setTimeout(() => { creatorTimer.current = 0; flags.__ijamboCreatePending = false; setCreatorLoading(false); setStudioOpen(true); }, 1500);
+    };
     if (flags.__ijamboCreatePending) open();
     window.addEventListener("ijambo-create-post", open);
-    return () => window.removeEventListener("ijambo-create-post", open);
+    return () => { window.removeEventListener("ijambo-create-post", open); window.clearTimeout(creatorTimer.current); creatorTimer.current = 0; };
   }, []);
 
   // Wait (briefly) for the verse font so text never visibly swaps after the page appears.
@@ -503,6 +513,7 @@ function IjamboPageInner() {
     <section ref={pageRef} className={`ij-page ${ready ? "ij-ready" : ""} ${meetingCreator || !getRegisteredAuthToken() ? "" : "ij-profile-mode"}`} aria-label="Ijambo — Word of God" style={style}>
       <div className="ij-stage">
         {!ready && <IjamboSkeleton/>}
+        {ready && creatorLoading && <div className="ij-creator-loading"><IjamboSkeleton/></div>}
         <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }} onPointerDownCapture={unlockAudioFromGesture}>
           {topSpacerHeight > 0 && <div className="ij-feed-spacer" aria-hidden="true" style={{ height: topSpacerHeight }}/>}
           {posts.slice(renderStart, renderEnd).map((post, localIndex) => {
