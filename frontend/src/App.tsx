@@ -982,10 +982,10 @@ function MobilePillNav({ active, goTab }: { active: string; goTab: (event: React
   const onCreate = () => {
     if (meetingCreator) { openSchedule(false); return; }
     (window as unknown as { __ijamboCreatePending?: boolean }).__ijamboCreatePending = true;
-    if (/^\/ijambo(?:\/|$)/.test(window.location.pathname)) window.dispatchEvent(new CustomEvent("ijambo-create-post"));
+    if (/^\/ijambo(?:\/|$)/.test(window.location.pathname)) { window.dispatchEvent(new CustomEvent("ijambo-create-hold", { detail: "create" })); window.dispatchEvent(new CustomEvent("ijambo-create-post")); }
     else {
-      // Keep the current tab highlighted until the creator itself opens; Ijambo only becomes active once the user is back from it.
-      if (active !== "ijambo") window.dispatchEvent(new CustomEvent("ijambo-create-hold", { detail: active }));
+      // The + button becomes the active tab while the creator loads and stays so until the creator is closed; Ijambo is active again afterwards.
+      window.dispatchEvent(new CustomEvent("ijambo-create-hold", { detail: "create" }));
       startTransition(() => navigate("/ijambo"));
     }
   };
@@ -995,7 +995,7 @@ function MobilePillNav({ active, goTab }: { active: string; goTab: (event: React
         <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
         <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
         <Link to="/ijambo" onClick={(event) => goTab(event, "/ijambo", "ijambo")} className={`mpn-item ${active === "ijambo" ? "mpn-item-active" : ""}`} aria-current={active === "ijambo" ? "page" : undefined}><BookOpen size={20}/><span>Ijambo</span></Link>
-        {user && <button type="button" className="mpn-create" aria-label={meetingCreator ? "Create prayer or meeting" : "Create an Ijambo post"} onClick={onCreate}><Plus size={26} strokeWidth={2.4}/></button>}
+        {user && <button type="button" className={`mpn-create ${active === "create" ? "mpn-create-active" : ""}`} aria-label={meetingCreator ? "Create prayer or meeting" : "Create an Ijambo post"} onClick={onCreate}><Plus size={26} strokeWidth={2.4}/></button>}
         <Link to="/recordings" onClick={(event) => goTab(event, "/recordings", "recordings")} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
       </div>
     </nav>
@@ -1012,13 +1012,14 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   useEffect(() => { setPendingActive(null); }, [location.pathname]);
   useEffect(() => { const open = () => setMobileNavOpen(true); window.addEventListener("ijambo-menu", open); return () => window.removeEventListener("ijambo-menu", open); }, [setMobileNavOpen]);
   const holdTab = useSyncExternalStore(subscribeCreateHold, readCreateHold, readCreateHold);
-  const active = pendingActive ?? (holdTab && routeActive === "ijambo" ? holdTab : routeActive);
+  const active = holdTab ? "create" : (pendingActive ?? routeActive);
   const navigate = useNavigate();
   // Bottom bar: highlight moves instantly, and the (heavier) page swap runs as a low-priority transition so the slide never stutters.
   const goTab = (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => {
     event.currentTarget.blur();
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
+    window.dispatchEvent(new CustomEvent("ijambo-create-release"));
     if (location.pathname === to) { setPendingActive(null); return; }
     setPendingActive(key);
     startTransition(() => navigate(to));

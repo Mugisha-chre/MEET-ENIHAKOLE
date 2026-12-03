@@ -226,6 +226,14 @@ function IjamboPageInner() {
     return () => { alive = false; window.removeEventListener("meet-auth-changed", refreshCreatorAccess); window.removeEventListener("focus", refreshCreatorAccess); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
 
+  // The + tab stays active while the creator is loading and open; once it is discarded, closed or published, Ijambo is the active tab again.
+  const creatorWasOpen = useRef(false);
+  useEffect(() => {
+    const open = studioOpen && !editingPost;
+    if (open) { creatorWasOpen.current = true; return; }
+    if (creatorWasOpen.current) { creatorWasOpen.current = false; window.dispatchEvent(new CustomEvent("ijambo-create-release")); }
+  }, [studioOpen, editingPost]);
+
   // The bottom "+" (for people who cannot create meetings) opens the post creator, also when it was tapped on another page first.
   useEffect(() => {
     const flags = window as unknown as { __ijamboCreatePending?: boolean };
@@ -236,7 +244,7 @@ function IjamboPageInner() {
       if (creatorTimer.current) return;
       void import("./IjamboStudio");
       setCreatorLoading(true);
-      creatorTimer.current = window.setTimeout(() => { creatorTimer.current = 0; flags.__ijamboCreatePending = false; window.dispatchEvent(new CustomEvent("ijambo-create-release")); setCreatorLoading(false); setStudioOpen(true); }, 1500);
+      creatorTimer.current = window.setTimeout(() => { creatorTimer.current = 0; flags.__ijamboCreatePending = false; setCreatorLoading(false); setStudioOpen(true); }, 1500);
     };
     if (flags.__ijamboCreatePending) open();
     window.addEventListener("ijambo-create-post", open);
