@@ -67,7 +67,7 @@ function readDraft(): EditorDraft {
   return defaultDraft();
 }
 
-export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: () => void; onPublished: (post: IjamboPost) => void; initialPost?: IjamboPost | null }) {
+export function IjamboStudio({ onClose, onPublished, initialPost, embedded = false }: { onClose: () => void; onPublished: (post: IjamboPost) => void; initialPost?: IjamboPost | null; embedded?: boolean }) {
   const [draft, setDraft] = useState<EditorDraft>(() => initialPost ? draftFromPost(initialPost) : readDraft());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [centerGuides, setCenterGuides] = useState({ vertical: false, horizontal: false });
@@ -364,10 +364,12 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
 
   const discardAsking = useRef(false);
   // Hide the app's bottom navigation for as long as the creator/editor is open.
+  // (The embedded /create page keeps the bottom navigation and Install app button visible instead.)
   useEffect(() => {
+    if (embedded) return;
     document.documentElement.classList.add("ijambo-studio-open");
     return () => document.documentElement.classList.remove("ijambo-studio-open");
-  }, []);
+  }, [embedded]);
   const closeStudio = async (fromBackButton = false) => {
     if (discardAsking.current) return;
     discardAsking.current = true;
@@ -402,7 +404,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   };
   const openMusic = () => { setToolSheet(null); setShowBackgrounds(false); setTrimStep(false); setAudioSheet(true); };
 
-  return <div className={`ij-studio ij-studio-immersive ${step === "preview" ? "is-preview" : "is-editing"}`} role="dialog" aria-modal="true" aria-label={initialPost ? "Edit Ijambo post" : "Create an Ijambo post"}>
+  return <div className={`ij-studio ij-studio-immersive ${embedded ? "ij-studio-embedded" : ""} ${step === "preview" ? "is-preview" : "is-editing"}`} role="dialog" aria-modal="true" aria-label={initialPost ? "Edit Ijambo post" : "Create an Ijambo post"}>
     <header className="ij-studio-top ij-studio-toolbar">
       <button type="button" onClick={() => void closeStudio()} aria-label="Close editor"><X size={21}/></button>
       <button type="button" disabled={!historyRef.current.length} onClick={undo} aria-label="Undo"><Undo2 size={19}/></button>

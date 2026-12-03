@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { Fragment, Suspense, createContext, lazy, memo, startTransition, useCallback, useId, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type FormEvent, type ReactNode, type TouchEvent as ReactTouchEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import { LiveKitRoom, ParticipantTile, RoomAudioRenderer, isTrackReference, useChat, useIsMuted, useLocalParticipant, useParticipants, useRoomContext, useTracks, VideoTrack, type TrackReference } from "@livekit/components-react";
 import { ConnectionQuality, ConnectionState, DisconnectReason, MediaDeviceFailure, ParticipantEvent, Room, RoomEvent, Track, VideoPresets, VideoQuality, type Participant, type RemoteParticipant, type RoomOptions, type VideoCaptureOptions } from "livekit-client";
 import {
@@ -614,6 +614,7 @@ export default function App() {
         <Route path="/recordings" element={RECORDING_UI_ENABLED ? <AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><RecordingsPage /></AppShell> : <Navigate to="/" replace />} />
         <Route path="/ijambo" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><Suspense fallback={<IjamboSkeleton standalone />}><IjamboPage /></Suspense></AppShell>} />
         <Route path="/ijambo/:postId" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><Suspense fallback={<IjamboSkeleton standalone />}><IjamboPage /></Suspense></AppShell>} />
+        <Route path="/create" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}><CreateIjamboPage /></AppShell>} />
         <Route path="/admin" element={<AppShell mobileNavOpen={mobileNavOpen} setMobileNavOpen={setMobileNavOpen}>{user?.isAdmin ? <AdminCenterPage /> : <Navigate to="/" replace />}</AppShell>} />
         <Route path="/auth/verify" element={<AuthVerifyPage />} />
         <Route path="/share/:slug" element={<ShareRedirect />} />
@@ -813,7 +814,7 @@ function InstallPwaButton({ inline = false }: { inline?: boolean }) {
   const [installed, setInstalled] = useState(isStandalone);
   const [iosTip, setIosTip] = useState(false);
   const { pathname } = useLocation();
-  const hasBottomNav = pathname === "/" || pathname === "/recordings" || pathname === "/ijambo" || pathname === "/admin" || pathname.startsWith("/meeting/");
+  const hasBottomNav = pathname === "/" || pathname === "/recordings" || pathname === "/ijambo" || pathname === "/create" || pathname === "/admin" || pathname.startsWith("/meeting/");
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
   useEffect(() => {
@@ -973,6 +974,28 @@ if (typeof window !== "undefined") {
   window.addEventListener("ijambo-create-release", () => setCreateHold(null));
 }
 
+const IjamboStudioLazy = lazy(() => import("./IjamboStudio").then((module) => ({ default: module.IjamboStudio })));
+
+/** /create: the Ijambo creator on its own page (no Ijambo post is opened behind it). Closing or publishing opens Ijambo, which lazy-loads with its skeleton. */
+function CreateIjamboPage() {
+  const { user } = useAppContext();
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("ijambo-create-route");
+    return () => root.classList.remove("ijambo-create-route");
+  }, []);
+  // Reloading or going "back" onto this page never reopens a stale creator.
+  if (!user || navigationType === "POP") return <Navigate to={user ? "/ijambo" : "/"} replace />;
+  const leave = () => startTransition(() => navigate("/ijambo", { replace: true }));
+  return (
+    <Suspense fallback={<div className="ij-studio-loading ij-studio-loading-embedded">Opening the Ijambo creator…</div>}>
+      <IjamboStudioLazy embedded onClose={leave} onPublished={() => { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your Ijambo post is now published." } })); leave(); }}/>
+    </Suspense>
+  );
+}
+
 /** Floating bottom navigation (phones). Shared by the workspace pages and the prayer/meeting details page. */
 function MobilePillNav({ active, goTab }: { active: string; goTab: (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => void }) {
   const { user, openSchedule } = useAppContext();
@@ -981,13 +1004,9 @@ function MobilePillNav({ active, goTab }: { active: string; goTab: (event: React
   const meetingCreator = Boolean(user?.canCreateMeetings || user?.isAdmin);
   const onCreate = () => {
     if (meetingCreator) { openSchedule(false); return; }
-    (window as unknown as { __ijamboCreatePending?: boolean }).__ijamboCreatePending = true;
-    if (/^\/ijambo(?:\/|$)/.test(window.location.pathname)) { window.dispatchEvent(new CustomEvent("ijambo-create-hold", { detail: "create" })); window.dispatchEvent(new CustomEvent("ijambo-create-post")); }
-    else {
-      // The + button becomes the active tab while the creator loads and stays so until the creator is closed; Ijambo is active again afterwards.
-      window.dispatchEvent(new CustomEvent("ijambo-create-hold", { detail: "create" }));
-      startTransition(() => navigate("/ijambo"));
-    }
+    // The + opens the dedicated Create page: the bottom navigation stays in place and no Ijambo post plays in the background.
+    if (window.location.pathname === "/create") return;
+    startTransition(() => navigate("/create"));
   };
   return (
     <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
@@ -995,7 +1014,7 @@ function MobilePillNav({ active, goTab }: { active: string; goTab: (event: React
         <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
         <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
         <Link to="/ijambo" onClick={(event) => goTab(event, "/ijambo", "ijambo")} className={`mpn-item ${active === "ijambo" ? "mpn-item-active" : ""}`} aria-current={active === "ijambo" ? "page" : undefined}><BookOpen size={20}/><span>Ijambo</span></Link>
-        {user && <button type="button" className={`mpn-create ${active === "create" ? "mpn-create-active" : ""}`} aria-label={meetingCreator ? "Create prayer or meeting" : "Create an Ijambo post"} onClick={onCreate}><Plus size={26} strokeWidth={2.4}/></button>}
+        {user && <button type="button" className={`mpn-create ${active === "create" ? "mpn-create-active" : ""}`} aria-label={meetingCreator ? "Create prayer or meeting" : "Create an Ijambo post"} onClick={onCreate} aria-current={active === "create" ? "page" : undefined}><Plus size={active === "create" ? 20 : 26} strokeWidth={2.4}/><span>Create</span></button>}
         <Link to="/recordings" onClick={(event) => goTab(event, "/recordings", "recordings")} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
       </div>
     </nav>
@@ -1006,7 +1025,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   const [helpOpen, setHelpOpen] = useState(false);
   const { user, openAuth, openSchedule, signOut } = useAppContext();
   const location = useLocation();
-  const routeActive = location.pathname === "/recordings" ? "recordings" : /^\/ijambo(?:\/|$)/.test(location.pathname) ? "ijambo" : location.pathname === "/admin" ? "admin" : "home";
+  const routeActive = location.pathname === "/recordings" ? "recordings" : /^\/ijambo(?:\/|$)/.test(location.pathname) ? "ijambo" : location.pathname === "/create" ? "create" : location.pathname === "/admin" ? "admin" : "home";
   // The tapped link turns active on the spot (no gray in-between), then the route catches up.
   const [pendingActive, setPendingActive] = useState<string | null>(null);
   useEffect(() => { setPendingActive(null); }, [location.pathname]);
@@ -1092,7 +1111,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
         </div>
       </aside>
       <button type="button" className={`mobile-scrim ${mobileNavOpen ? "mobile-scrim-open" : ""}`} aria-label="Close navigation" aria-hidden={!mobileNavOpen} tabIndex={mobileNavOpen ? 0 : -1} onClick={() => setMobileNavOpen(false)} />
-      <div className="main-shell">
+      <div className={`main-shell ${active === "ijambo" && !(user?.isAdmin || user?.canCreateMeetings) ? "ij-user-topbar" : ""}`}>
         <header className="topbar">
           <button className="icon-button mobile-menu-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(!mobileNavOpen)}><Menu size={20} /></button>
           <div className="breadcrumb"><span>MEET ENIHAKOLE</span><span className="breadcrumb-slash">/</span><strong>{active === "recordings" ? "Recordings" : active === "admin" ? "System admin" : "Home"}</strong></div>
@@ -1106,7 +1125,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
             {(user?.canCreateMeetings || user?.isAdmin) && <button className="button button-primary button-small topbar-create" onClick={() => openSchedule(false)}><Plus size={17} /> Create</button>}
           </div>
         </header>
-        <main className="main-content">{children}{active === "ijambo" && !(user?.isAdmin || user?.canCreateMeetings) && <div className="ij-profile-float">{user ? <ProfileMenu circle user={user} onSignOut={signOut} onChangeAccount={openAuth}/> : <button type="button" className="ij-profile-login" onClick={openAuth} aria-label="Login" title="Login"><UserRound size={18}/></button>}</div>}</main>
+        <main className="main-content">{children}</main>
         <footer className="page-footer"><span>© {new Date().getFullYear()} MEET ENIHAKOLE</span><span>Made for connection, prayer, and community</span></footer>
       </div>
       {helpOpen && <HelpSupportModal onClose={() => setHelpOpen(false)} />}
