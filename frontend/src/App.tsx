@@ -977,13 +977,22 @@ function HelpSupportModal({ onClose }: { onClose: () => void }) {
 /** Floating bottom navigation (phones). Shared by the workspace pages and the prayer/meeting details page. */
 function MobilePillNav({ active, goTab }: { active: string; goTab: (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => void }) {
   const { user, openSchedule } = useAppContext();
+  const navigate = useNavigate();
+  // Meeting creators: "+" opens the create prayer/meeting sheet. Everyone else who is signed in: "+" opens the Ijambo post creator.
+  const meetingCreator = Boolean(user?.canCreateMeetings || user?.isAdmin);
+  const onCreate = () => {
+    if (meetingCreator) { openSchedule(false); return; }
+    (window as unknown as { __ijamboCreatePending?: boolean }).__ijamboCreatePending = true;
+    if (/^\/ijambo(?:\/|$)/.test(window.location.pathname)) window.dispatchEvent(new CustomEvent("ijambo-create-post"));
+    else startTransition(() => navigate("/ijambo"));
+  };
   return (
     <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
-      <div className={`mpn-pill ${(user?.canCreateMeetings || user?.isAdmin) ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""} ${active === "ijambo" ? "mpn-ij" : ""}`}>
+      <div className={`mpn-pill ${user ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""} ${active === "ijambo" ? "mpn-ij" : ""}`}>
         <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
         <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
         <Link to="/ijambo" onClick={(event) => goTab(event, "/ijambo", "ijambo")} className={`mpn-item ${active === "ijambo" ? "mpn-item-active" : ""}`} aria-current={active === "ijambo" ? "page" : undefined}><BookOpen size={20}/><span>Ijambo</span></Link>
-        {(user?.canCreateMeetings || user?.isAdmin) && <button type="button" className="mpn-create" aria-label="Create prayer or meeting" onClick={() => openSchedule(false)}><Plus size={26} strokeWidth={2.4}/></button>}
+        {user && <button type="button" className="mpn-create" aria-label={meetingCreator ? "Create prayer or meeting" : "Create an Ijambo post"} onClick={onCreate}><Plus size={26} strokeWidth={2.4}/></button>}
         <Link to="/recordings" onClick={(event) => goTab(event, "/recordings", "recordings")} className={`mpn-item ${active === "recordings" ? "mpn-item-active" : ""}`} aria-current={active === "recordings" ? "page" : undefined}><AudioLines size={20}/><span>Recorded</span></Link>
       </div>
     </nav>
@@ -1043,6 +1052,30 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
     document.addEventListener("touchend", onEnd, { passive: true });
     return () => { document.removeEventListener("touchstart", onStart); document.removeEventListener("touchend", onEnd); };
   }, [mobileNavOpen, setMobileNavOpen]);
+  // Phone browser tab: the page itself scrolls (so the address bar can collapse). Its native scrollbar would run over the top bar,
+  // so it is hidden there and this indicator, which starts under the top bar, shows the scroll position instead.
+  const scrollIndicatorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const track = scrollIndicatorRef.current;
+    const thumb = track?.firstElementChild as HTMLElement | null;
+    if (!track || !thumb) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const doc = document.documentElement;
+      const overflow = doc.scrollHeight - window.innerHeight;
+      const room = track.clientHeight;
+      if (overflow <= 2 || room <= 0) { thumb.style.height = "0px"; return; }
+      const size = Math.max(36, Math.min(room, room * window.innerHeight / doc.scrollHeight));
+      thumb.style.height = `${size}px`;
+      thumb.style.transform = `translate3d(0, ${(room - size) * Math.min(1, Math.max(0, window.scrollY / overflow))}px, 0)`;
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => { window.removeEventListener("scroll", schedule); window.removeEventListener("resize", schedule); if (frame) cancelAnimationFrame(frame); };
+  }, []);
   useEffect(() => {
     // Lets floating buttons (like Install app) tuck away underneath the open sidebar, then come back with the bottom nav.
     const root = document.documentElement;
@@ -1092,10 +1125,11 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
             {(user?.canCreateMeetings || user?.isAdmin) && <button className="button button-primary button-small topbar-create" onClick={() => openSchedule(false)}><Plus size={17} /> Create</button>}
           </div>
         </header>
-        <main className="main-content">{children}{active === "ijambo" && !(user?.isAdmin || user?.canCreateIjambo) && <div className="ij-profile-float">{user ? <ProfileMenu circle user={user} onSignOut={signOut} onChangeAccount={openAuth}/> : <button type="button" className="ij-profile-login" onClick={openAuth} aria-label="Login" title="Login"><UserRound size={18}/></button>}</div>}</main>
+        <main className="main-content">{children}{active === "ijambo" && !(user?.isAdmin || user?.canCreateMeetings) && <div className="ij-profile-float">{user ? <ProfileMenu circle user={user} onSignOut={signOut} onChangeAccount={openAuth}/> : <button type="button" className="ij-profile-login" onClick={openAuth} aria-label="Login" title="Login"><UserRound size={18}/></button>}</div>}</main>
         <footer className="page-footer"><span>© {new Date().getFullYear()} MEET ENIHAKOLE</span><span>Made for connection, prayer, and community</span></footer>
       </div>
       {helpOpen && <HelpSupportModal onClose={() => setHelpOpen(false)} />}
+      <div className="page-scroll-indicator" ref={scrollIndicatorRef} aria-hidden="true"><span/></div>
       <MobilePillNav active={active} goTab={goTab}/>
     </div>
   );
@@ -1224,12 +1258,12 @@ function PrayerFilterModal({ sortDir, onClose, onApply }: { sortDir: "asc" | "de
         <h2>Sort prayers</h2>
         <div className="prayer-filter-group" role="radiogroup" aria-label="Sort by date">
           <div className="prayer-filter-choices">
-            <button type="button" role="radio" aria-checked={dir === "asc"} className={dir === "asc" ? "is-selected" : ""} onClick={() => setDir("asc")}><ArrowUp size={15}/> Ascending<small>Oldest first</small></button>
-            <button type="button" role="radio" aria-checked={dir === "desc"} className={dir === "desc" ? "is-selected" : ""} onClick={() => setDir("desc")}><ArrowDown size={15}/> Descending<small>Newest first</small></button>
+            <button type="button" role="radio" aria-checked={dir === "asc"} className={dir === "asc" ? "is-selected" : ""} onClick={() => setDir("asc")}><span className="prayer-filter-line"><ArrowUp size={15}/> Ascending</span><small>Oldest first</small></button>
+            <button type="button" role="radio" aria-checked={dir === "desc"} className={dir === "desc" ? "is-selected" : ""} onClick={() => setDir("desc")}><span className="prayer-filter-line"><ArrowDown size={15}/> Descending</span><small>Newest first</small></button>
           </div>
         </div>
         <div className="prayer-filter-actions">
-          <button type="button" className="button button-soft" onClick={() => setDir("desc")}>Reset</button>
+          <button type="button" className="button button-soft" onClick={() => { setDir("desc"); onApply({ sortDir: "desc" }); }}>Reset</button>
           <button type="button" className="button button-primary" onClick={() => onApply({ sortDir: dir })}>Apply</button>
         </div>
       </div>
