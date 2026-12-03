@@ -5894,7 +5894,7 @@ html::-webkit-scrollbar, html *::-webkit-scrollbar { display: none !important; w
 /* Create page (/create): the creator sits above the bottom navigation and Install app button, which stay in place. */
 .ij-studio-loading-embedded { z-index: 100000; }
 @media (max-width: 720px) {
-  html.ijambo-create-route .ij-studio-embedded, html.ijambo-create-route .ij-studio-loading-embedded { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
+  html.ijambo-create-route .ij-studio-embedded, html.ijambo-create-route .ij-studio-loading-embedded { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
   html.ijambo-create-route .mobile-pill-nav { z-index: 100001; }
   html.ijambo-create-route .pwa-install, html.ijambo-create-route .pwa-install:not(.pwa-install-no-nav) { display: flex !important; z-index: 100001 !important; }
   .mpn-create span { display: none; }

@@ -1009,7 +1009,7 @@ function MobilePillNav({ active, goTab }: { active: string; goTab: (event: React
     startTransition(() => navigate("/create"));
   };
   return (
-    <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
+    <nav className={`mobile-pill-nav mpn-${active === "create" ? "on-create" : active}`} aria-label="Mobile navigation">
       <div className={`mpn-pill ${user ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""} ${active === "ijambo" ? "mpn-ij" : ""}`}>
         <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
         <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
