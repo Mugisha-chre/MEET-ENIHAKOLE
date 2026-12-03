@@ -339,7 +339,7 @@ function IjamboPageInner() {
   useEffect(() => {
     const root = document.documentElement;
     root.classList.add("ijambo-route");
-    return () => root.classList.remove("ijambo-route");
+    return () => { if (!root.classList.contains("ijambo-create-route")) root.classList.remove("ijambo-route"); };
   }, []);
 
   useEffect(() => {

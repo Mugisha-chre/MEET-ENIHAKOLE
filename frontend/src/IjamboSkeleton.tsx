@@ -6,7 +6,7 @@ export function IjamboSkeleton({ standalone = false }: { standalone?: boolean })
     if (!standalone) return;
     const root = document.documentElement;
     root.classList.add("ijambo-route");
-    return () => root.classList.remove("ijambo-route");
+    return () => { if (!root.classList.contains("ijambo-create-route")) root.classList.remove("ijambo-route"); };
   }, [standalone]);
   const stage = (
     <div className="ij-skel" role="status" aria-label="Loading Ijambo">

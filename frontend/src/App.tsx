@@ -981,10 +981,16 @@ function CreateIjamboPage() {
   const { user } = useAppContext();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
-  useEffect(() => {
+  // Applied in a layout effect (before the first paint) so the page switches to the same fixed-height layout as Ijambo in the very frame the route
+  // changes. The bottom navigation and Install app button therefore never flash, hide or jump while arriving from Home or Recordings.
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    root.classList.add("ijambo-create-route");
-    return () => root.classList.remove("ijambo-create-route");
+    root.classList.add("ijambo-create-route", "ijambo-route");
+    return () => {
+      root.classList.remove("ijambo-create-route");
+      // Ijambo keeps the shared layout class on, so create -> ijambo has no one-frame layout change either.
+      if (!/^\/ijambo(?:\/|$)/.test(window.location.pathname)) root.classList.remove("ijambo-route");
+    };
   }, []);
   // Reloading or going "back" onto this page never reopens a stale creator.
   if (!user || navigationType === "POP") return <Navigate to={user ? "/ijambo" : "/"} replace />;
