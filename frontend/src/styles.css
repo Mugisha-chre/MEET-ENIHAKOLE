@@ -5911,3 +5911,258 @@ html::-webkit-scrollbar, html *::-webkit-scrollbar { display: none !important; w
   .mpn-create:not(.mpn-create-active) { position: relative; z-index: 1; }
   .mpn-create.mpn-create-active { position: relative; z-index: 1; }
 }
+
+/* Ijambo creator polish: compact shared controls, a real canvas-first editor and navigation-safe layout. */
+.ij-studio-immersive .ij-studio-toolbar {
+  min-height: calc(56px + env(safe-area-inset-top, 0px));
+  gap: 6px;
+  padding: max(7px, env(safe-area-inset-top, 0px)) 12px 7px;
+}
+.ij-studio-immersive .ij-studio-toolbar > button {
+  flex: 0 0 38px;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+}
+.ij-studio-immersive .ij-studio-toolbar > .ij-studio-toolbar-publish {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-width: 84px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #b34265;
+  border-radius: 999px;
+  color: #fff;
+  background: linear-gradient(135deg, #a3294f, #751b3b);
+  font: 800 10px Manrope, sans-serif;
+}
+.ij-studio-immersive .ij-studio-brand { flex: 1 1 auto; min-width: 0; margin: 0; }
+.ij-studio-immersive .ij-studio-main { padding: 8px 12px 6px; }
+.ij-studio-immersive .ij-studio-canvas { height: min(100%, calc(100dvh - 220px)); border-radius: 16px; }
+.ij-studio-immersive .ij-studio-toptools {
+  position: relative;
+  z-index: 12;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  min-height: 60px;
+  padding: 5px 10px max(6px, env(safe-area-inset-bottom, 0px));
+}
+.ij-studio-immersive .ij-studio-toptools > button,
+.ij-studio-immersive .ij-studio-text-tool > button {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+}
+.ij-studio-immersive .ij-studio-toptools > button span,
+.ij-studio-immersive .ij-studio-text-tool > button span { font-size: 8px; }
+.ij-studio-text-tool { position: relative; display: flex; min-width: 0; justify-content: center; }
+.ij-text-type-menu {
+  position: absolute;
+  z-index: 20;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  display: grid;
+  width: min(190px, 52vw);
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid rgba(91, 42, 57, .14);
+  border-radius: 15px;
+  background: #fffdfa;
+  box-shadow: 0 12px 32px rgba(65, 27, 41, .2);
+  transform: translateX(-50%);
+  animation: ij-sheet-in .16s ease-out;
+}
+.ij-text-type-menu button {
+  min-height: 36px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9px;
+  color: #5a2a39;
+  background: transparent;
+  font: 700 11px Manrope, sans-serif;
+  text-align: left;
+}
+.ij-text-type-menu button:active,
+.ij-text-type-menu button:hover { background: #f7edf0; }
+.ij-studio-publish-error {
+  position: absolute;
+  z-index: 30;
+  top: calc(58px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  width: min(92%, 420px);
+  padding: 8px 12px;
+  border: 1px solid rgba(163, 41, 79, .2);
+  border-radius: 10px;
+  color: #7a1a37;
+  background: #fff2f5;
+  box-shadow: 0 5px 18px rgba(65, 27, 41, .12);
+  font: 700 10px/1.45 Manrope, sans-serif;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+/* Text is composed on the actual board; input remains local to the active editable layer. */
+.ij-studio-immersive .ij-studio-layer { user-select: none; -webkit-user-select: none; }
+.ij-studio-immersive .ij-layer-editable {
+  display: block;
+  min-height: 1em;
+  outline: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ij-studio-immersive .ij-layer-editable:empty::before {
+  content: attr(data-placeholder);
+  opacity: .68;
+  pointer-events: none;
+}
+.ij-studio-immersive .ij-studio-layer.is-selected:has(.ij-layer-editable:focus) {
+  outline-style: solid;
+  outline-color: rgba(163, 41, 79, .45);
+}
+
+/* The hue rail contains the neutral endpoints: white at the top and black at the bottom. */
+.ij-studio-color-rail { gap: 0; width: 26px; }
+.ij-studio-color-rail input {
+  width: 17px;
+  height: clamp(165px, 29vh, 245px);
+  border: 1px solid rgba(255,255,255,.6);
+  background: linear-gradient(to top,
+    #000000 0%,
+    #ed344f 4%,
+    #f3a43c 17%,
+    #f2df48 31%,
+    #50be69 45%,
+    #32bfc4 60%,
+    #3975df 74%,
+    #914bd5 87%,
+    #ed4b92 94%,
+    #ffffff 100%);
+}
+.ij-studio-color-rail input::-webkit-slider-thumb { width: 19px; height: 19px; }
+.ij-studio-color-rail input::-moz-range-thumb { width: 19px; height: 19px; }
+
+/* Sheets use one handle, one type scale and smaller controls; they deliberately layer over the app nav. */
+.ij-tool-backdrop, .ij-audio-backdrop { z-index: 100010; }
+.ij-tool-sheet, .ij-audio-sheet {
+  width: min(100%, 680px);
+  max-height: min(88dvh, 820px);
+  padding: 8px 16px max(14px, env(safe-area-inset-bottom, 0px));
+  border-radius: 20px 20px 0 0;
+  font-family: Manrope, sans-serif;
+}
+.ij-audio-sheet-handle { width: 36px; height: 4px; margin: 2px auto 13px; border-radius: 999px; touch-action: pan-y; cursor: grab; }
+.ij-tool-sheet > header, .ij-audio-sheet > header { gap: 10px; margin-bottom: 12px; }
+.ij-tool-sheet > header h2, .ij-audio-sheet > header h2 { font-size: 14px; }
+.ij-tool-sheet > header p, .ij-audio-sheet > header p { font-size: 10px; }
+.ij-tool-sheet > header > button, .ij-audio-sheet > header > button { width: 36px; height: 36px; }
+.ij-background-categories { scroll-snap-type: x mandatory; overscroll-behavior-x: contain; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
+.ij-background-categories button { scroll-snap-align: center; min-height: 34px; padding: 0 12px; font-size: 9px; }
+.ij-background-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; max-height: 44dvh; }
+.ij-background-grid button { gap: 4px; padding: 4px; border-radius: 10px; }
+.ij-background-grid small { font-size: 8px; }
+.ij-background-grid button > .ij-background-preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: 8px;
+  container-type: inline-size;
+}
+.ij-background-preview .ij-art { z-index: 1; }
+.ij-background-preview .ij-art-frame { inset: 9% 20% 28% 6%; border: .38cqw solid rgba(167,121,53,.45); border-radius: 6.7cqw; color: #a77935; }
+.ij-background-preview .ij-art-frame::before { content: ""; position: absolute; inset: 1.5cqw; border: .26cqw solid rgba(167,121,53,.25); border-radius: 5.4cqw; }
+.ij-background-preview .ij-frame-cross { position: absolute; left: 5.6cqw; top: 6.7cqw; width: 5.6cqw; height: 7.7cqw; }
+.ij-background-preview .ij-art-glow .ij-ring-a { width: 64.1cqw; height: 64.1cqw; left: -23.1cqw; top: 10%; border-width: .26cqw; }
+.ij-background-preview .ij-art-glow .ij-ring-b { width: 48.7cqw; height: 48.7cqw; left: -30.8cqw; right: auto; bottom: 20%; border-width: .26cqw; }
+.ij-background-preview .ij-art-glow .ij-bigquote { position: absolute; top: 12%; left: 5.6cqw; font-family: Lora, serif; font-size: 38.5cqw; line-height: 1; color: rgba(221,189,131,.17); }
+.ij-background-preview .ij-art-rays { background: conic-gradient(from 200deg at 50% 24%, transparent 0 8%, rgba(221,189,131,.1) 10% 12%, transparent 14% 24%, rgba(221,189,131,.08) 26% 28%, transparent 30% 100%); }
+.ij-background-preview .ij-art-cross { position: absolute; top: 15%; left: 50%; width: .77cqw; height: 13.8cqw; margin-left: -.38cqw; background: #ddbd83; border-radius: .5cqw; opacity: .75; }
+.ij-background-preview .ij-art-cross::after { content: ""; position: absolute; top: 3.6cqw; left: -3.6cqw; width: 7.9cqw; height: .77cqw; background: inherit; border-radius: .5cqw; }
+.ij-background-preview .ij-moon { position: absolute; top: 9%; right: 18%; width: 11.8cqw; height: 11.8cqw; border-radius: 50%; background: #fff3cf; box-shadow: 0 0 5.6cqw 1cqw rgba(255,236,190,.3), inset -3.6cqw -1.5cqw 0 #ecd7a4; opacity: .95; }
+.ij-background-preview .ij-art-stars {
+  background-image: radial-gradient(.38cqw .38cqw at 12% 18%,#fff,transparent),radial-gradient(.26cqw .26cqw at 28% 8%,#fff,transparent),radial-gradient(.38cqw .38cqw at 44% 24%,#ffe9b8,transparent),radial-gradient(.26cqw .26cqw at 63% 14%,#fff,transparent),radial-gradient(.51cqw .51cqw at 82% 30%,#fff,transparent),radial-gradient(.26cqw .26cqw at 90% 10%,#fff,transparent),radial-gradient(.26cqw .26cqw at 20% 40%,#fff,transparent),radial-gradient(.38cqw .38cqw at 74% 46%,#ffe9b8,transparent),radial-gradient(.26cqw .26cqw at 8% 60%,#fff,transparent),radial-gradient(.26cqw .26cqw at 52% 52%,#fff,transparent);
+}
+.ij-audio-search { min-height: 44px; margin-bottom: 10px; padding: 0 11px; }
+.ij-audio-search button { width: 25px; height: 25px; font-size: 17px; }
+.ij-audio-filter-tabs button, .ij-audio-chips button { min-height: 33px; padding: 0 12px; font-size: 9px; }
+.ij-audio-sheet.is-picker { height: min(89dvh, 840px); max-height: 89dvh; }
+.ij-audio-sheet.is-picker h3 { font-size: 10px; }
+.ij-audio-featured-card { min-height: 94px; padding: 10px; border-radius: 15px; }
+.ij-audio-track-row { min-height: 66px; padding-block: 8px; }
+.ij-audio-track-row > img, .ij-audio-track-row > .ij-audio-cover { width: 50px; height: 50px; flex-basis: 50px; }
+.ij-audio-track-row > div b { font-size: 10px; }
+.ij-audio-track-row > div span, .ij-audio-track-row > div small { font-size: 9px; }
+.ij-audio-track-row .ij-audio-preview, .ij-audio-track-row .ij-audio-star, .ij-audio-track-row .ij-audio-select { width: 34px; height: 34px; }
+
+/* The /create editor stops above the persistent mobile pill navigation; sheets still cover it. */
+@media (max-width: 720px) {
+  html.ijambo-create-route .ij-studio-embedded {
+    top: 0 !important;
+    right: 0 !important;
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px)) !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+  html.ijambo-create-route .ij-studio-embedded .ij-studio-main { min-height: 0; padding: 6px 9px 4px 30px; }
+  html.ijambo-create-route .ij-studio-embedded .ij-studio-canvas { height: min(100%, calc(100dvh - 222px)); max-height: 100%; }
+  html.ijambo-create-route .ij-studio-embedded .ij-studio-toptools { min-height: 56px; padding-bottom: 4px; }
+  html.ijambo-create-route .ij-studio-embedded .ij-studio-toptools > button,
+  html.ijambo-create-route .ij-studio-embedded .ij-studio-text-tool > button { height: 46px; }
+  html.ijambo-create-route .ij-studio-embedded .ij-studio-color-rail { top: 48%; }
+  html.ijambo-create-route .ij-studio-embedded .ij-audio-sheet.is-picker { height: 91dvh; max-height: 91dvh; }
+}
+@media (max-width: 520px) {
+  .ij-studio-immersive .ij-studio-toolbar { gap: 5px; }
+  .ij-studio-immersive .ij-studio-toolbar > button { flex-basis: 36px; width: 36px; min-width: 36px; height: 36px; }
+  .ij-studio-immersive .ij-studio-toolbar > .ij-studio-toolbar-publish { min-width: 76px; padding-inline: 9px; font-size: 9px; }
+  .ij-studio-immersive .ij-studio-toptools { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; min-height: 54px; padding-inline: 6px; }
+  .ij-studio-immersive .ij-studio-toptools > button,
+  .ij-studio-immersive .ij-studio-text-tool > button { height: 44px; }
+  .ij-studio-immersive .ij-studio-toptools > button span,
+  .ij-studio-immersive .ij-studio-text-tool > button span { font-size: 7px; }
+  .ij-studio-color-rail { left: max(4px, env(safe-area-inset-left)); width: 22px; }
+  .ij-studio-color-rail small { font-size: 6px; }
+  .ij-studio-color-rail input { width: 14px; height: clamp(145px, 26vh, 215px); }
+  .ij-studio-color-rail input::-webkit-slider-thumb { width: 18px; height: 18px; }
+  .ij-studio-color-rail input::-moz-range-thumb { width: 18px; height: 18px; }
+  .ij-background-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+  .ij-audio-sheet.is-picker { width: 100%; }
+}
+@media (max-width: 360px) {
+  .ij-studio-immersive .ij-studio-toolbar { padding-inline: 8px; }
+  .ij-studio-immersive .ij-studio-toolbar > button { flex-basis: 33px; width: 33px; min-width: 33px; height: 33px; }
+  .ij-studio-immersive .ij-studio-toolbar > .ij-studio-toolbar-publish { min-width: 72px; }
+  .ij-background-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  html.ijambo-create-route .ij-studio-embedded {
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+.ij-background-grid { touch-action: pan-y; overscroll-behavior-y: contain; }
+
+/* Sheets must layer above the persistent mobile navigation, not merely above editor content. */
+.ij-studio-immersive.is-overlay-open { z-index: 100002 !important; }
+.ij-studio-immersive .ij-studio-layer:has(.ij-layer-editable:focus) { touch-action: auto; cursor: text; }
