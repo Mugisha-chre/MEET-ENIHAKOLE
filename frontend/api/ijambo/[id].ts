@@ -60,29 +60,22 @@ export default async function handler(req: Request, res: Response) {
     }
 
     const { post } = result;
-    // WhatsApp recommends a content title without appended site branding. Prefer a verse reference,
-    // otherwise use the post's own message. The rendered image remains the actual portrait Ijambo card.
-    const title = String(post.reference || post.caption || post.text || "Ijambo").replace(/\s+/g, " ").trim().slice(0, 120);
-    const descriptionParts = [
-      post.text,
-      post.reference ? `— ${post.reference}` : "",
-      post.caption && post.caption !== post.text ? post.caption : "",
-      post.audio ? `Music: ${post.audio.title || ""}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "",
-    ].filter(Boolean);
-    const description = descriptionParts.join(" · ").replace(/\s+/g, " ").trim().slice(0, 160);
+    // Title is the Bible chapter/verse reference, or just "Ijambo" when the post has none. The verse itself is already
+    // in the card image, so no description is sent (nothing is repeated under the card in chats or WhatsApp Status).
+    const title = String(post.reference || "").replace(/\s+/g, " ").trim().slice(0, 120) || "Ijambo";
     const versionValue = post.updatedAt ? new Date(post.updatedAt).getTime() : 0;
     const version = Number.isFinite(versionValue) && versionValue > 0 ? String(versionValue) : "1";
     // Match og:url to the versioned URL that was actually shared. This lets messaging
     // platforms treat an edited post as a new preview without changing its stable ID path.
     const canonical = `${appUrl}/api/ijambo/${encodeURIComponent(id)}?via=share&v=${version}`;
     const image = `${appUrl}/api/ijambo-image/${encodeURIComponent(id)}?v=${version}`;
-    const safeTitle = html(title), safeDescription = html(description), safeCanonical = html(canonical), safeImage = html(image);
+    const safeTitle = html(title), safeCanonical = html(canonical), safeImage = html(image);
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=300");
     res.setHeader("Vary", "User-Agent");
     res.setHeader("X-Robots-Tag", "index, follow");
-    return res.status(200).send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><meta name="description" content="${safeDescription}"><meta property="og:type" content="article"><meta property="og:site_name" content="MEET ENIHAKOLE"><meta property="og:title" content="${safeTitle}"><meta property="og:description" content="${safeDescription}"><meta property="og:url" content="${safeCanonical}"><meta property="og:image" content="${safeImage}"><meta property="og:image:secure_url" content="${safeImage}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="${IJAMBO_OG_IMAGE_WIDTH}"><meta property="og:image:height" content="${IJAMBO_OG_IMAGE_HEIGHT}"><meta property="og:image:alt" content="${safeTitle}"><link rel="canonical" href="${safeCanonical}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${safeTitle}"><meta name="twitter:description" content="${safeDescription}"><meta name="twitter:image" content="${safeImage}"><meta name="twitter:url" content="${safeCanonical}"></head><body><main><h1>${safeTitle}</h1><p>${safeDescription}</p><a href="${safeCanonical}">Open Ijambo</a></main></body></html>`);
+    return res.status(200).send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><meta property="og:type" content="article"><meta property="og:site_name" content="MEET ENIHAKOLE"><meta property="og:title" content="${safeTitle}"><meta property="og:url" content="${safeCanonical}"><meta property="og:image" content="${safeImage}"><meta property="og:image:secure_url" content="${safeImage}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="${IJAMBO_OG_IMAGE_WIDTH}"><meta property="og:image:height" content="${IJAMBO_OG_IMAGE_HEIGHT}"><meta property="og:image:alt" content="${safeTitle}"><link rel="canonical" href="${safeCanonical}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${safeTitle}"><meta name="twitter:image" content="${safeImage}"><meta name="twitter:url" content="${safeCanonical}"></head><body><main><h1>${safeTitle}</h1><a href="${safeCanonical}">Open Ijambo</a></main></body></html>`);
   } catch (error) {
     console.error("[ijambo-share] preview render failed", error instanceof Error ? error.message : "unknown");
     // Do not silently fall back to the static app thumbnail for a live post. A 503 makes a failed

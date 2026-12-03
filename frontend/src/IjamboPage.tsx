@@ -84,11 +84,11 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
         const isShape = layer.type === "circle" || layer.type === "rectangle" || layer.type === "square";
         const shapeStyle: React.CSSProperties = isShape ? { width: `${layer.shapeWidth || (layer.type === "rectangle" ? 46 : 22)}%`, height: layer.type === "circle" || layer.type === "square" ? "auto" : `${layer.shapeHeight || 15}%`, aspectRatio: layer.type === "circle" || layer.type === "square" ? "1 / 1" : undefined, backgroundColor: layer.style.color, opacity: layer.shapeOpacity ?? .24, borderRadius: layer.type === "circle" ? "50%" : layer.type === "square" ? "8%" : "9px" } : {};
         return <div key={layer.id} className={`ij-published-layer ${isShape ? `is-shape is-${layer.type}` : ""}`} style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align, ...shapeStyle }}>{isShape ? null : layer.text}</div>;
-      })}{post.reference && !post.layers.some((layer) => layer.source === "reference") && <div className="ij-published-ref">{post.reference}</div>}</div></div> : <div className="ij-body">
+      })}{post.reference && !post.layers.some((layer) => layer.source === "reference") && <div className="ij-published-ref">{post.reference}</div>}{post.audio && post.audioDisplay !== "none" && post.audioChipX != null && post.audioChipY != null && <div className={`ij-published-music is-placed ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`} style={{ left: `${post.audioChipX}%`, top: `${post.audioChipY}%`, bottom: "auto", transform: "translate(-50%, -50%)" }}><span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}</div></div> : <div className="ij-body">
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
         <div className="ij-ref"><span>{post.reference}</span></div>
       </div>}
-      {post.audio && <div className="ij-music-row">{post.audioDisplay !== "none" && <div className={`ij-published-music ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`}><span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}<button type="button" className={`ij-speaker ${!soundWanted || soundBlocked ? "is-muted" : ""}`} onClick={(event) => { event.stopPropagation(); onToggleSound(); }} aria-pressed={soundWanted && !soundBlocked} aria-label={soundBlocked ? "Tap to start Ijambo music" : soundWanted ? "Mute Ijambo music" : "Unmute Ijambo music"} title={soundBlocked ? "Tap to enable music" : soundWanted ? "Mute music" : "Unmute music"}>{!soundWanted || soundBlocked ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button></div>}
+      {post.audio && <div className="ij-music-row">{post.audioDisplay !== "none" && !(post.layers?.length && post.audioChipX != null && post.audioChipY != null) && <div className={`ij-published-music ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`}><span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}<button type="button" className={`ij-speaker ${!soundWanted || soundBlocked ? "is-muted" : ""}`} onClick={(event) => { event.stopPropagation(); onToggleSound(); }} aria-pressed={soundWanted && !soundBlocked} aria-label={soundBlocked ? "Tap to start Ijambo music" : soundWanted ? "Mute Ijambo music" : "Unmute Ijambo music"} title={soundBlocked ? "Tap to enable music" : soundWanted ? "Mute music" : "Unmute music"}>{!soundWanted || soundBlocked ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button></div>}
       {manageable && <div className="ij-owner-tools"><button type="button" onClick={(event) => { event.stopPropagation(); onEdit(post); }} aria-label="Edit this post" title="Edit"><Pencil size={17}/></button><button type="button" onClick={(event) => { event.stopPropagation(); onDelete(post); }} aria-label="Delete this post" title="Delete"><Trash2 size={17}/></button></div>}
       <div className="ij-rail">
         <button type="button" className={`ij-action ${liked ? "ij-action-on ij-action-like" : ""}`} onClick={() => onLike(post.id)} aria-pressed={liked} aria-label={liked ? "Remove like" : "Like"}><i><Heart size={24} fill={liked ? "currentColor" : "none"}/></i><b>{compact(post.likes || 0)}</b></button>
@@ -463,16 +463,14 @@ function IjamboPageInner() {
     // Target the deployed Vercel Function directly. This avoids relying on a /share rewrite
     // that can be missed when the project root or routing config differs between deployments.
     const url = `${window.location.origin}/api/ijambo/${encodeURIComponent(post.id)}?via=share&v=${version}`;
-    const music = post.audio ? ` · Music: ${post.audio.title}${post.audio.artist ? ` by ${post.audio.artist}` : ""}` : "";
-    const text = `“${post.text}”${post.reference ? ` — ${post.reference}` : ""}${music}`;
     // Render/cache this exact post card before the operating-system share sheet opens.
     try {
       void fetch(`/api/ijambo-image/${encodeURIComponent(post.id)}?v=${version}`, { cache: "no-store", keepalive: true }).catch(() => undefined);
     } catch { /* preview warm-up is best effort */ }
     try {
-      if (navigator.share) { await navigator.share({ title: post.reference || post.text.slice(0, 80) || "Ijambo", text, url }); return; }
-      await navigator.clipboard.writeText(`${text}\n${url}`); toast("Ijambo link copied");
-    } catch (error) { if ((error as Error)?.name !== "AbortError") { try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("Ijambo link copied"); } catch { toast("Could not share right now"); } } }
+      if (navigator.share) { await navigator.share({ url }); return; }
+      await navigator.clipboard.writeText(url); toast("Ijambo link copied");
+    } catch (error) { if ((error as Error)?.name !== "AbortError") { try { await navigator.clipboard.writeText(url); toast("Ijambo link copied"); } catch { toast("Could not share right now"); } } }
   }, []);
 
   const editPost = useCallback((post: IjamboPost) => setEditingPost(post), []);

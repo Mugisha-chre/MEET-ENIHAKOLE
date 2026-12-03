@@ -5658,3 +5658,139 @@ button.profile-edit-field-row:hover { border-color: rgba(214,160,178,.6); backgr
   html:not(.ijambo-route):not(.ijambo-studio-open):not(.no-pull-refresh) .app-shell:not(:has(.conference-fullscreen-target)) .main-content { overflow: visible !important; contain: none; overscroll-behavior-y: auto; flex: 1 0 auto; }
   html:not(.ijambo-route):not(.ijambo-studio-open) .app-shell:not(:has(.conference-fullscreen-target)) .topbar { position: sticky; top: 0; }
 }
+
+
+/* ===== Ijambo creator round: picker fixes, white/black colour swatches, app-matching radii, full light theme ===== */
+/* Featured cards were being squeezed behind the list: rows keep their full content height and the scrollbar is hidden (scrolling still works). */
+.ij-audio-picker-content { grid-auto-rows: max-content; scrollbar-width: none; -ms-overflow-style: none; }
+.ij-audio-picker-content::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.ij-audio-picker-content .ij-audio-featured { flex: none; min-height: 112px; overflow-y: hidden; }
+.ij-audio-picker-content .ij-audio-featured-card { flex: 0 0 min(86%, 300px); width: min(86%, 300px); min-width: 0; min-height: 104px; box-sizing: border-box; }
+.ij-audio-picker-content .ij-audio-featured-card > div { min-width: 0; }
+.ij-audio-sheet, .ij-tool-sheet, .ij-background-grid { scrollbar-width: none; }
+.ij-audio-sheet::-webkit-scrollbar, .ij-tool-sheet::-webkit-scrollbar, .ij-background-grid::-webkit-scrollbar { display: none; }
+
+/* White and black quick colours under the colour slider. */
+.ij-color-quick { display: grid; gap: 7px; justify-items: center; }
+.ij-color-quick button { width: 20px; height: 20px; padding: 0; border: 2px solid rgba(255,255,255,.55); border-radius: 50%; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.ij-color-quick button[aria-label="Black text"] { border-color: rgba(255,255,255,.75); }
+.ij-color-quick button.is-active { border-color: #d9506f; box-shadow: 0 0 0 2px rgba(217,80,111,.4), 0 2px 8px rgba(0,0,0,.4); }
+@media (max-width: 520px) { .ij-color-quick button { width: 17px; height: 17px; } .ij-color-quick { gap: 6px; } }
+@media (max-height: 680px) { .ij-color-quick { gap: 5px; } .ij-color-quick button { width: 16px; height: 16px; } }
+
+/* Same corner rounding as the buttons used across the rest of the app (11px buttons, 10px icon buttons). */
+.ij-studio-immersive .ij-studio-preview-btn, .ij-studio-immersive .ij-studio-publish-btn { border-radius: 11px; }
+.ij-studio-immersive .ij-studio-toolbar > button { border-radius: 10px; }
+.ij-studio-immersive .ij-studio-toptools > button { border-radius: 10px; }
+.ij-tool-sheet > header > button, .ij-audio-sheet > header > button { border-radius: 10px; }
+.ij-background-categories button, .ij-audio-filter-tabs button, .ij-audio-chips button, .ij-trim-style-row button { border-radius: 10px; }
+.ij-audio-search { border-radius: 11px; }
+.ij-audio-search button { border-radius: 8px; }
+.ij-audio-track-row button, .ij-audio-track-row .ij-audio-select { border-radius: 10px; }
+.ij-audio-featured-card > button { border-radius: 10px; }
+.ij-audio-pagination button { border-radius: 10px; }
+.ij-trim-header > button:first-child, .ij-trim-playrow > button { border-radius: 10px; }
+.ij-trim-header .ij-trim-done, .ij-trim-playrow select { border-radius: 11px; }
+.ij-preview-publish-panel button, .ij-empty-state button { border-radius: 11px; }
+.ij-studio-saved { border-radius: 11px; }
+.ij-studio-music-chip, .ij-published-music { border-radius: 12px; }
+
+/* ----- Light theme for the creator / editor (dark theme above is untouched) ----- */
+:root[data-theme="light"] .ij-studio-immersive { color: #35212a; background: #fbf7f2; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toolbar { border-bottom-color: rgba(91,42,57,.12); background: #fffdfa; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toolbar > button { border-color: rgba(91,42,57,.14); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toolbar > button:disabled { opacity: .4; }
+:root[data-theme="light"] .ij-studio-brand b { color: #35212a; }
+:root[data-theme="light"] .ij-studio-brand small { color: #8b747d; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-main { background: #f3ebe4; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-canvas { border-color: rgba(91,42,57,.16); box-shadow: 0 16px 42px rgba(65,27,41,.18); }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toptools { border-top-color: rgba(91,42,57,.1); background: #fffdfa; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toptools > button { border: 0; color: #5a2a39; background: transparent; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toptools > button span { color: #6f5a62; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toptools > button:active { background: rgba(143,33,65,.08); }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-bottom { border-top-color: rgba(91,42,57,.1); background: #fffdfa; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-preview-btn { border-color: rgba(91,42,57,.2); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-studio-saved { color: #fff; background: #4a2432; }
+:root[data-theme="light"] .ij-studio-loading { color: #5a2a39; background: #fbf7f2; }
+:root[data-theme="light"] .ij-studio-color-rail small { color: #7d5a67; }
+:root[data-theme="light"] .ij-studio-color-rail input, :root[data-theme="light"] .ij-studio-color-rail > span, :root[data-theme="light"] .ij-color-quick button { border-color: #fff; box-shadow: 0 0 0 1px rgba(91,42,57,.3), 0 2px 6px rgba(65,27,41,.22); }
+:root[data-theme="light"] .ij-color-quick button.is-active { box-shadow: 0 0 0 2px #8f2141, 0 2px 6px rgba(65,27,41,.22); }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-layer.is-selected { border-color: rgba(143,33,65,.9); outline-color: rgba(143,33,65,.25); }
+
+/* Sheets: backgrounds, text, details, shapes, music picker, trim */
+:root[data-theme="light"] .ij-tool-backdrop, :root[data-theme="light"] .ij-audio-backdrop { background: rgba(53,33,42,.42); }
+:root[data-theme="light"] .ij-tool-sheet, :root[data-theme="light"] .ij-audio-sheet { border-color: rgba(91,42,57,.12); color: #35212a; background: #fffdfa; box-shadow: 0 -14px 46px rgba(65,27,41,.2); }
+:root[data-theme="light"] .ij-audio-sheet-handle { background: #d9c9cf; }
+:root[data-theme="light"] .ij-tool-sheet > header h2, :root[data-theme="light"] .ij-audio-sheet > header h2 { color: #35212a; }
+:root[data-theme="light"] .ij-tool-sheet > header p, :root[data-theme="light"] .ij-audio-sheet > header p { color: #8b747d; }
+:root[data-theme="light"] .ij-tool-sheet > header > button, :root[data-theme="light"] .ij-audio-sheet > header > button { border-color: rgba(91,42,57,.14); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-audio-sheet.is-picker h3 { color: #5a3a47; }
+:root[data-theme="light"] .ij-background-categories button, :root[data-theme="light"] .ij-audio-filter-tabs button, :root[data-theme="light"] .ij-audio-chips button { border-color: rgba(91,42,57,.14); color: #6f5a62; background: #f6ece7; }
+:root[data-theme="light"] .ij-studio-immersive .ij-audio-filter-tabs button.is-active, :root[data-theme="light"] .ij-studio-immersive .ij-audio-chips button.is-active, :root[data-theme="light"] .ij-studio-immersive .ij-background-categories button.is-active { border-color: rgba(143,33,65,.55); color: #7a1a37; background: rgba(143,33,65,.1); }
+:root[data-theme="light"] .ij-background-grid button { color: #6f5a62; }
+:root[data-theme="light"] .ij-studio-immersive .ij-background-grid button.is-selected { border-color: #8f2141; background: rgba(143,33,65,.08); }
+:root[data-theme="light"] .ij-editor-label, :root[data-theme="light"] .ij-details-fields label, :root[data-theme="light"] .ij-editor-controls label { color: #6f5a62; }
+:root[data-theme="light"] .ij-editor-label textarea, :root[data-theme="light"] .ij-details-fields input, :root[data-theme="light"] .ij-details-fields textarea, :root[data-theme="light"] .ij-editor-controls select { border-color: rgba(91,42,57,.18); color: #35212a; background: #fff; }
+:root[data-theme="light"] .ij-editor-label textarea::placeholder, :root[data-theme="light"] .ij-details-fields input::placeholder, :root[data-theme="light"] .ij-details-fields textarea::placeholder { color: #a8949b; }
+:root[data-theme="light"] .ij-text-layer-actions button { border-color: rgba(91,42,57,.16); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-shape-options button { border-color: rgba(91,42,57,.16); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-details-hint { color: #8b747d; }
+:root[data-theme="light"] .ij-admin-featured { color: #6f5a62; }
+:root[data-theme="light"] .ij-audio-search { border-color: rgba(91,42,57,.16); color: #8b747d; background: #fff; }
+:root[data-theme="light"] .ij-audio-search input { color: #35212a; }
+:root[data-theme="light"] .ij-audio-search input::placeholder { color: #a8949b; }
+:root[data-theme="light"] .ij-audio-search button { color: #5a2a39; background: #f0e3e0; }
+:root[data-theme="light"] .ij-audio-featured-dots button { background: #d9c9cf; }
+:root[data-theme="light"] .ij-studio-immersive .ij-audio-featured-dots button.is-active { background: #8f2141; }
+:root[data-theme="light"] .ij-audio-featured-card { border-color: rgba(143,33,65,.22); color: #fff; background: linear-gradient(120deg,#8f2141,#4a2432); }
+:root[data-theme="light"] .ij-audio-track-row { border-bottom-color: rgba(91,42,57,.1); }
+:root[data-theme="light"] .ij-audio-track-row b { color: #35212a; }
+:root[data-theme="light"] .ij-audio-track-row span, :root[data-theme="light"] .ij-audio-track-row small { color: #8b747d; }
+:root[data-theme="light"] .ij-audio-track-row button { border-color: rgba(91,42,57,.14); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-studio-immersive .ij-audio-track-row .ij-audio-preview { color: #7a1a37; background: rgba(143,33,65,.12); }
+:root[data-theme="light"] .ij-studio-immersive .ij-audio-track-row .ij-audio-select { border-color: #8f2141; color: #fff; background: #8f2141; }
+:root[data-theme="light"] .ij-audio-empty { color: #8b747d; }
+:root[data-theme="light"] .ij-audio-error { color: #b3263f; }
+:root[data-theme="light"] .ij-audio-pagination { color: #8b747d; }
+:root[data-theme="light"] .ij-audio-pagination button { border-color: rgba(91,42,57,.16); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-trim-header > button:first-child, :root[data-theme="light"] .ij-trim-playrow > button { border-color: rgba(91,42,57,.16); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-trim-header .ij-trim-done { color: #fff; background: #8f2141; }
+:root[data-theme="light"] .ij-trim-style-row button { border-color: rgba(91,42,57,.16); color: #6f5a62; background: #f6ece7; }
+:root[data-theme="light"] .ij-studio-immersive .ij-trim-style-row button.is-active { border-color: #8f2141; color: #7a1a37; background: rgba(143,33,65,.1); }
+:root[data-theme="light"] .ij-trim-track b { color: #35212a; }
+:root[data-theme="light"] .ij-trim-track span, :root[data-theme="light"] .ij-trim-playrow { color: #8b747d; }
+:root[data-theme="light"] .ij-trim-progress { background: #e5d6db; }
+:root[data-theme="light"] .ij-trim-playrow select { border-color: rgba(91,42,57,.16); color: #35212a; background: #f6ece7; }
+:root[data-theme="light"] .ij-waveform-scroll { background: #f1e6e3; }
+:root[data-theme="light"] .ij-waveform-selection { border-color: #8f2141; box-shadow: 0 0 0 999px rgba(255,253,250,.55); }
+
+/* Preview step panel and empty state */
+:root[data-theme="light"] .ij-preview-publish-panel { border-top-color: rgba(91,42,57,.12); color: #35212a; background: #fffdfa; }
+:root[data-theme="light"] .ij-preview-publish-panel > div span { color: #8b747d; }
+:root[data-theme="light"] .ij-preview-publish-panel button:last-child { border-color: rgba(91,42,57,.2); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-empty-state { color: #35212a; background: #fbf7f2; }
+:root[data-theme="light"] .ij-empty-state p { color: #8b747d; }
+:root[data-theme="light"] .ij-empty-mark { border-color: rgba(143,33,65,.3); color: #8f2141; background: rgba(143,33,65,.08); }
+:root[data-theme="light"] .ij-empty-state button { color: #fff; background: #8f2141; }
+:root[data-theme="light"] .ij-audio-skeleton-row > span, :root[data-theme="light"] .ij-audio-skeleton-row > div > * { background: linear-gradient(100deg,#f1e6e3 20%,#e8d9d6 42%,#f1e6e3 64%); background-size: 220% 100%; }
+
+/* ===== Ijambo creator: draggable music chip, scaled chip text, true-scale card preview on the music screen ===== */
+.ij-studio-immersive .ij-studio-music-chip { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.ij-studio-immersive .ij-studio-music-chip:active { cursor: grabbing; }
+.ij-studio-immersive.is-preview .ij-studio-music-chip { cursor: default; pointer-events: none; }
+.ij-studio-music-chip.is-placed, .ij-published-music.is-placed, .ij-trim-chip.is-placed { position: absolute; max-width: 80%; font-size: clamp(7px, 2.9cqw, 13px); }
+.ij-studio-music-chip.is-placed, .ij-published-music.is-placed, .ij-trim-chip { gap: .7em; min-height: 0; padding: .65em 1em; line-height: 1.25; }
+.ij-studio-music-chip.is-placed > span:not(.ij-mini-eq), .ij-studio-music-chip.is-placed b, .ij-published-music.is-placed b { font-size: 1em; }
+.ij-studio-music-chip.is-placed small, .ij-published-music.is-placed small, .ij-trim-chip small { font-size: .85em; }
+.ij-studio-music-chip.is-placed .ij-mini-eq, .ij-published-music.is-placed .ij-published-eq, .ij-trim-chip .ij-mini-eq { height: 1.5em; gap: .2em; }
+.ij-studio-music-chip.is-placed .ij-mini-eq i, .ij-published-music.is-placed .ij-published-eq i, .ij-trim-chip .ij-mini-eq i { width: .22em; height: 1.4em; }
+.ij-published-music.is-placed { z-index: 5; pointer-events: none; }
+.ij-trim-preview-canvas { container-type: inline-size; width: auto; max-width: 100%; }
+.ij-trim-preview-canvas > span { max-width: 88%; min-width: 12%; padding: 3px 5px; line-height: 1.2; }
+.ij-trim-preview-canvas > .ij-trim-ref { position: absolute; z-index: 4; left: 8%; right: 23%; bottom: 24%; color: #ddbd83; font: 800 clamp(9px,2.8cqw,12px) Manrope,sans-serif; font-style: normal; letter-spacing: .17em; text-align: center; pointer-events: none; }
+.ij-trim-preview-canvas > .ij-trim-chip { position: absolute; z-index: 6; left: 5%; bottom: 7%; top: auto; display: flex; align-items: center; gap: .7em; max-width: 80%; padding: .65em 1em; border: 1px solid rgba(255,255,255,.22); border-radius: 12px; color: #fff; background: rgba(12,18,17,.76); backdrop-filter: blur(8px); font: normal 700 clamp(7px, 2.9cqw, 13px) Manrope,sans-serif; text-align: left; pointer-events: none; }
+.ij-trim-preview-canvas > .ij-trim-chip:not(.is-sticker) { border-radius: 999px; }
+.ij-trim-preview-canvas > .ij-trim-chip.is-sticker { flex-direction: column; align-items: flex-start; gap: .25em; }
+.ij-trim-preview-canvas > .ij-trim-chip > span:not(.ij-mini-eq) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ij-trim-preview-canvas > .ij-trim-chip .ij-mini-eq { align-self: center; }
+.ij-trim-preview-canvas > .ij-trim-chip.is-sticker .ij-mini-eq { align-self: flex-start; }

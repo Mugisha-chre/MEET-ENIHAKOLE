@@ -8,6 +8,10 @@ import { IJAMBO_OG_IMAGE_WIDTH, type SharePost } from "./ijamboShareData.js";
 // The Ijambo card is a 9:16 stage (same as the in-app post card), so the share image uses the same shape and the same layer coordinates.
 const WIDTH = 1080;
 const HEIGHT = 1920;
+// The share image is a 3:4 canvas; the whole 9:16 card is scaled to fit inside it (nothing is cropped) and the background fills the rest.
+const CANVAS_HEIGHT = 1440;
+const CARD_SCALE = CANVAS_HEIGHT / HEIGHT;
+const CARD_OFFSET_X = (WIDTH - WIDTH * CARD_SCALE) / 2;
 const xml = (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
   .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 const validColor = (value: string, fallback: string) => /^#[\da-f]{6}$/i.test(value) ? value : fallback;
@@ -185,8 +189,8 @@ export function buildIjamboSvg(post: SharePost): string {
   const reference = post.reference && !hasReferenceLayer ? `<text x="540" y="1380" text-anchor="middle" fill="${accent}" font-family="Manrope, sans-serif" font-size="30" font-weight="700" letter-spacing="3">${xml(post.reference)}</text>` : "";
   const captionLines = wrapWords(hasCaptionLayer ? "" : (post.caption || "MEET ENIHAKOLE"), 54).slice(0, 2);
   const caption = captionLines.map((line, index) => `<tspan x="540" dy="${index ? 34 : 0}">${xml(line)}</tspan>`).join("");
-  const safeGradientPaints = [...gradient.paints].reverse().join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}"><defs>${gradient.defs.join("")}<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient></defs><rect width="${WIDTH}" height="${HEIGHT}" fill="${fallback}"/>${safeGradientPaints}<rect width="${WIDTH}" height="${HEIGHT}" fill="url(#shade)"/>${cardArt(background.definition.art, accent)}<rect x="34" y="34" width="1012" height="1852" rx="26" fill="none" stroke="${accent}" stroke-opacity=".24" stroke-width="1.5"/>${layers}${reference}<text x="540" y="1700" text-anchor="middle" fill="${textColor}" fill-opacity=".86" font-family="Manrope, sans-serif" font-size="26">${caption}</text><text x="540" y="1830" text-anchor="middle" fill="${textColor}" fill-opacity=".68" font-family="Manrope, sans-serif" font-size="20" letter-spacing="5">MEET ENIHAKOLE</text></svg>`;
+  const safeGradientPaints = [...gradient.paints].reverse().join("").replace(new RegExp(`height="${HEIGHT}"`, "g"), `height="${CANVAS_HEIGHT}"`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${CANVAS_HEIGHT}" viewBox="0 0 ${WIDTH} ${CANVAS_HEIGHT}"><defs>${gradient.defs.join("")}<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient></defs><rect width="${WIDTH}" height="${CANVAS_HEIGHT}" fill="${fallback}"/>${safeGradientPaints}<rect width="${WIDTH}" height="${CANVAS_HEIGHT}" fill="url(#shade)"/><g transform="translate(${CARD_OFFSET_X} 0) scale(${CARD_SCALE})">${cardArt(background.definition.art, accent)}<rect x="34" y="34" width="1012" height="1852" rx="26" fill="none" stroke="${accent}" stroke-opacity=".24" stroke-width="1.5"/>${layers}${reference}<text x="540" y="1700" text-anchor="middle" fill="${textColor}" fill-opacity=".86" font-family="Manrope, sans-serif" font-size="26">${caption}</text><text x="540" y="1830" text-anchor="middle" fill="${textColor}" fill-opacity=".68" font-family="Manrope, sans-serif" font-size="20" letter-spacing="5">MEET ENIHAKOLE</text></g></svg>`;
 }
 
 // Serverless hosts ship almost no fonts, so the card fonts travel with the function (see vercel.json includeFiles).

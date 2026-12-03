@@ -25,7 +25,7 @@ function draftFromPost(post: IjamboPost): EditorDraft {
   addDetail("caption", post.caption || "", 84, background.textTone === "light" ? "#ffffff" : "#35212a", 2.8);
   addDetail("tags", post.tags?.length ? post.tags.map((tag) => `#${tag}`).join("  ") : "", 90, "#ddbd83", 2.5);
   const audio = post.audio ? { ...post.audio, tags: post.audio.tags || [], coverUrl: post.audio.coverUrl || "" } : null;
-  return { backgroundId: post.backgroundId || "legacy-01", layers, text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip" };
+  return { backgroundId: post.backgroundId || "legacy-01", layers, text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip", audioChipX: post.audioChipX ?? null, audioChipY: post.audioChipY ?? null };
 }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 
@@ -262,6 +262,39 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
   };
   const onStagePointerEnd = (event: React.PointerEvent) => { pointers.current.delete(event.pointerId); setCenterGuides({ vertical: false, horizontal: false }); if (pointers.current.size < 2 && dragRef.current) { dragRef.current = null; latestPointer.current = null; if (moveFrame.current !== null) { cancelAnimationFrame(moveFrame.current); moveFrame.current = null; } setHistoryVersion((value) => value + 1); } };
 
+  // The music chip can be dragged anywhere on the card; a tap (no movement) still opens the trim screen.
+  const chipDrag = useRef<{ startX: number; startY: number; originX: number; originY: number; halfW: number; halfH: number; moved: boolean } | null>(null);
+  const onChipPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (step !== "edit") return;
+    const stage = stageRef.current?.getBoundingClientRect(); if (!stage || !stage.width || !stage.height) return;
+    event.stopPropagation();
+    const box = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    chipDrag.current = { startX: event.clientX, startY: event.clientY, originX: ((box.left + box.width / 2 - stage.left) / stage.width) * 100, originY: ((box.top + box.height / 2 - stage.top) / stage.height) * 100, halfW: (box.width / 2 / stage.width) * 100, halfH: (box.height / 2 / stage.height) * 100, moved: false };
+  };
+  const onChipPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = chipDrag.current; const stage = stageRef.current?.getBoundingClientRect(); if (!drag || !stage) return;
+    const dx = event.clientX - drag.startX; const dy = event.clientY - drag.startY;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 6) return;
+      drag.moved = true; historyRef.current = [...historyRef.current.slice(-29), clone(draft)]; futureRef.current = []; setHistoryVersion((value) => value + 1);
+    }
+    let x = drag.originX + (dx / stage.width) * 100; let y = drag.originY + (dy / stage.height) * 100;
+    const vertical = Math.abs(x - 50) < 2.5; const horizontal = Math.abs(y - 50) < 2.5;
+    if (vertical) x = 50; if (horizontal) y = 50;
+    x = Math.max(drag.halfW, Math.min(100 - drag.halfW, x)); y = Math.max(drag.halfH, Math.min(100 - drag.halfH, y));
+    setCenterGuides((current) => current.vertical === vertical && current.horizontal === horizontal ? current : { vertical, horizontal });
+    setDraft((current) => ({ ...current, audioChipX: Math.round(x * 100) / 100, audioChipY: Math.round(y * 100) / 100 }));
+  };
+  const onChipPointerEnd = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = chipDrag.current; chipDrag.current = null;
+    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* pointer already released */ }
+    setCenterGuides({ vertical: false, horizontal: false });
+    if (!drag) return;
+    if (drag.moved) setHistoryVersion((value) => value + 1);
+    else if (event.type === "pointerup" && draft.audio) void openTrimForTrack(draft.audio, draft.audioStart, draft.audioEnd);
+  };
+
   async function loadAudioPreview(track: AudioTrack, start: number, end: number) {
     setAudioPlayhead(start);
     const ok = await ijamboAudioEngine.play(track.audioUrl, start, end, { loop: true });
@@ -321,7 +354,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
     if (!text) { setPublishError("Add at least one text layer before publishing."); return; }
     setPublishBusy(true); setPublishError("");
     try {
-      const payload = { backgroundId: draft.backgroundId, layers: draft.layers, text, reference: draft.reference, caption: draft.caption, tags: draft.tags, audioId: draft.audio?.id || null, audioStart: draft.audioStart, audioEnd: draft.audioEnd, audioDisplay: draft.audioDisplay };
+      const payload = { backgroundId: draft.backgroundId, layers: draft.layers, text, reference: draft.reference, caption: draft.caption, tags: draft.tags, audioId: draft.audio?.id || null, audioStart: draft.audioStart, audioEnd: draft.audioEnd, audioDisplay: draft.audioDisplay, audioChipX: draft.audioChipX ?? null, audioChipY: draft.audioChipY ?? null };
       const result = initialPost ? await api.ijamboUpdatePost(initialPost.id, payload) : await api.ijamboCreatePost(payload);
       localStorage.removeItem(DRAFT_KEY); onPublished(result.post as IjamboPost);
     } catch (cause) { setPublishError(cause instanceof Error ? cause.message : "The post could not be published."); }
@@ -393,7 +426,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
               </div>;
             })}
             {draft.reference && !draft.layers.some((layer) => layer.source === "reference") && <span className="ij-studio-reference">{draft.reference}</span>}
-            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`} onClick={step === "edit" ? () => { void openTrimForTrack(draft.audio!, draft.audioStart, draft.audioEnd); } : undefined} tabIndex={step === "preview" ? -1 : 0}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
+            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip ${draft.audioDisplay === "sticker" ? "is-sticker" : ""} ${draft.audioChipX != null && draft.audioChipY != null ? "is-placed" : ""}`} style={draft.audioChipX != null && draft.audioChipY != null ? { left: `${draft.audioChipX}%`, top: `${draft.audioChipY}%`, bottom: "auto", transform: "translate(-50%, -50%)" } : undefined} onPointerDown={onChipPointerDown} onPointerMove={onChipPointerMove} onPointerUp={onChipPointerEnd} onPointerCancel={onChipPointerEnd} onKeyDown={step === "edit" ? (event) => { if ((event.key === "Enter" || event.key === " ") && draft.audio) { event.preventDefault(); void openTrimForTrack(draft.audio, draft.audioStart, draft.audioEnd); } } : undefined} tabIndex={step === "preview" ? -1 : 0}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
           </div>
         </div>
         {savedMessage && <span className="ij-studio-saved">{savedMessage}</span>}
@@ -413,7 +446,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost }: { onClose: (
       <button type="button" className="ij-studio-publish-btn" disabled={publishBusy} onClick={() => void publish()}>{publishBusy ? "Publishing…" : <><span>{initialPost ? "Save changes" : "Publish"}</span><ArrowRight size={19}/></>}</button>
     </footer>
 
-    {step === "edit" && selectedLayer && !audioSheet && !showBackgrounds && <aside className="ij-studio-color-rail" aria-label="Selected layer colour"><small>COLOR</small><input aria-label="Selected layer colour" type="range" min="0" max="359" step="1" value={colorHue(selectedLayer.style.color)} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, color: hueToHex(Number(event.target.value)) } }))}/><span style={{ background: selectedLayer.style.color }} aria-hidden="true"/></aside>}
+    {step === "edit" && selectedLayer && !audioSheet && !showBackgrounds && !toolSheet && <aside className="ij-studio-color-rail" aria-label="Selected layer colour"><small>COLOR</small><input aria-label="Selected layer colour" type="range" min="0" max="359" step="1" value={colorHue(selectedLayer.style.color)} onChange={(event) => updateSelected((layer) => ({ ...layer, style: { ...layer.style, color: hueToHex(Number(event.target.value)) } }))}/><div className="ij-color-quick">{["#ffffff", "#000000"].map((swatch) => <button key={swatch} type="button" className={selectedLayer.style.color.toLowerCase() === swatch ? "is-active" : ""} aria-label={swatch === "#ffffff" ? "White text" : "Black text"} style={{ background: swatch }} onClick={() => updateSelected((layer) => ({ ...layer, style: { ...layer.style, color: swatch } }))}/>)}</div><span style={{ background: selectedLayer.style.color }} aria-hidden="true"/></aside>}
 
     {showBackgrounds && <div className="ij-tool-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowBackgrounds(false); }}><section className="ij-tool-sheet" role="dialog" aria-modal="true" aria-label="Choose a background"><div className="ij-audio-sheet-handle"/><header><div><h2>Backgrounds</h2><p>Choose a canvas style</p></div><button type="button" onClick={() => setShowBackgrounds(false)} aria-label="Close backgrounds"><X size={19}/></button></header><div className="ij-background-categories">{categories.map((category) => <button key={category} type="button" className={backgroundCategory === category ? "is-active" : ""} onClick={() => setBackgroundCategory(category)}>{category}</button>)}</div><div className="ij-background-grid">{visibleBackgrounds.map((item) => <button key={item.id} type="button" className={item.id === draft.backgroundId ? "is-selected" : ""} onClick={() => { selectBackground(item.id); setShowBackgrounds(false); }} title={item.name}><span style={{ background: item.definition.background }}/><small>{item.name}</small></button>)}</div></section></div>}
 

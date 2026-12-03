@@ -11,9 +11,10 @@ export type SharePost = {
   audio?: { title?: string; artist?: string };
 };
 
-// Social-preview artwork keeps the same portrait shape as the published Ijambo card.
+// Social-preview artwork is a 3:4 portrait (the shape of Instagram's large link cards) so WhatsApp chats AND
+// WhatsApp Status show it as a large card instead of a small thumbnail.
 export const IJAMBO_OG_IMAGE_WIDTH = 480;
-export const IJAMBO_OG_IMAGE_HEIGHT = Math.round(1920 * IJAMBO_OG_IMAGE_WIDTH / 1080);
+export const IJAMBO_OG_IMAGE_HEIGHT = 640;
 
 export async function fetchIjamboSharePost(id: string, requestHost?: string): Promise<{ post: SharePost; appUrl: string } | null> {
   // These preview functions run on Vercel, not on the Render API service. Use the known
