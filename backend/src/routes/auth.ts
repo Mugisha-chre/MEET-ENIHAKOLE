@@ -84,7 +84,7 @@ async function issueEmailSession(user: any, req: any) {
 
 function publicUser(user: { _id: unknown; displayName: string; email: string; picture?: string | null; platformRole?: string; canCreateMeetings?: boolean; canCreateIjambo?: boolean }) {
   const isAdmin = user.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(user.email);
-  return { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin), canCreateIjambo: Boolean(user.canCreateIjambo || isAdmin) };
+  return { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin), canCreateIjambo: true };
 }
 
 function systemAdminEmails(): Set<string> { return new Set((process.env.SYSTEM_ADMIN_EMAILS || "").split(",").map((item) => item.trim().toLowerCase()).filter(Boolean)); }
@@ -272,7 +272,7 @@ router.get("/me", optionalAuth, requireRegisteredAuth, requireAuth, async (req, 
   const user = await User.findById(req.auth!.userId).select("displayName email picture platformRole canCreateMeetings canCreateIjambo").lean();
   if (!user) return res.status(401).json({ error: "Your account is no longer available." });
   const isAdmin = user.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(user.email);
-  const profile = { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin), canCreateIjambo: Boolean(user.canCreateIjambo || isAdmin) };
+  const profile = { id: String(user._id), displayName: user.displayName, email: user.email, picture: user.picture || "", isAdmin, canCreateMeetings: Boolean(user.canCreateMeetings || isAdmin), canCreateIjambo: true };
   // Keep people signed in until they log out: every app start extends the session and hands back a fresh long-lived token.
   let token: string | undefined;
   const sessionId = req.auth!.sessionId;

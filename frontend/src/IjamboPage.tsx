@@ -124,6 +124,7 @@ function IjamboPageInner() {
   const audioGestureUnlocked = useRef(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [canCreate, setCanCreate] = useState(false);
+  const [meetingCreator, setMeetingCreator] = useState(false);
   const [currentUserId, setCurrentUserId] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [editingPost, setEditingPost] = useState<IjamboPost | null>(null);
@@ -212,8 +213,8 @@ function IjamboPageInner() {
   useEffect(() => {
     let alive = true;
     const refreshCreatorAccess = () => {
-      if (!getRegisteredAuthToken()) { setCanCreate(false); setCurrentUserId(""); setIsAdmin(false); return; }
-      void api.me().then(({ user }) => { if (alive) { setCurrentUserId(user.id || ""); setIsAdmin(Boolean(user.isAdmin)); setCanCreate(Boolean(user.isAdmin || user.canCreateIjambo)); } }).catch(() => { if (alive) { setCanCreate(false); setCurrentUserId(""); setIsAdmin(false); } });
+      if (!getRegisteredAuthToken()) { setCanCreate(false); setMeetingCreator(false); setCurrentUserId(""); setIsAdmin(false); return; }
+      void api.me().then(({ user }) => { if (alive) { setCurrentUserId(user.id || ""); setIsAdmin(Boolean(user.isAdmin)); setCanCreate(true); setMeetingCreator(Boolean(user.isAdmin || user.canCreateMeetings)); } }).catch(() => { if (alive) { setCanCreate(false); setCurrentUserId(""); setIsAdmin(false); } });
     };
     const onVisible = () => { if (document.visibilityState === "visible") refreshCreatorAccess(); };
     refreshCreatorAccess();
@@ -221,6 +222,15 @@ function IjamboPageInner() {
     window.addEventListener("focus", refreshCreatorAccess);
     document.addEventListener("visibilitychange", onVisible);
     return () => { alive = false; window.removeEventListener("meet-auth-changed", refreshCreatorAccess); window.removeEventListener("focus", refreshCreatorAccess); document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
+
+  // The bottom "+" (for people who cannot create meetings) opens the post creator, also when it was tapped on another page first.
+  useEffect(() => {
+    const flags = window as unknown as { __ijamboCreatePending?: boolean };
+    const open = () => { flags.__ijamboCreatePending = false; if (getRegisteredAuthToken()) setStudioOpen(true); };
+    if (flags.__ijamboCreatePending) open();
+    window.addEventListener("ijambo-create-post", open);
+    return () => window.removeEventListener("ijambo-create-post", open);
   }, []);
 
   // Wait (briefly) for the verse font so text never visibly swaps after the page appears.
@@ -490,7 +500,7 @@ function IjamboPageInner() {
   const style = { "--ij-count": posts.length } as CSSProperties;
 
   return (
-    <section ref={pageRef} className={`ij-page ${ready ? "ij-ready" : ""}`} aria-label="Ijambo — Word of God" style={style}>
+    <section ref={pageRef} className={`ij-page ${ready ? "ij-ready" : ""} ${meetingCreator || !getRegisteredAuthToken() ? "" : "ij-profile-mode"}`} aria-label="Ijambo — Word of God" style={style}>
       <div className="ij-stage">
         {!ready && <IjamboSkeleton/>}
         <div className="ij-feed" ref={feedRef} tabIndex={0} style={{ background: barColor }} onPointerDownCapture={unlockAudioFromGesture}>
@@ -510,7 +520,7 @@ function IjamboPageInner() {
           {feedLoaded && posts.length === 0 && <div className="ij-empty-state"><div className="ij-empty-mark">I</div><h2>{feedError ? "Ijambo is unavailable" : "No Ijambo posts yet"}</h2><p>{feedError ? "Check your connection and try again." : "The first word shared here will appear in this space."}</p>{canCreate && <button type="button" onClick={() => setStudioOpen(true)}>Create the first Ijambo</button>}</div>}
         </div>
         <button type="button" className="ij-menu" aria-label="Open menu" onClick={() => window.dispatchEvent(new CustomEvent("ijambo-menu"))}><Menu size={20}/></button>
-        {canCreate && <button type="button" className="ij-create" onClick={() => setStudioOpen(true)} aria-label="Create an Ijambo post"><span>+</span></button>}
+        {canCreate && <button type="button" className={`ij-create ${meetingCreator ? "" : "ij-create-desktop"}`} onClick={() => setStudioOpen(true)} aria-label="Create an Ijambo post"><span>+</span></button>}
       </div>
       {feedError && <span className="ij-feed-notice" role="status">{feedError}</span>}
       {(studioOpen || editingPost) && <Suspense fallback={<div className="ij-studio-loading">Opening the Ijambo creator…</div>}><IjamboStudio initialPost={editingPost} onClose={() => { setStudioOpen(false); setEditingPost(null); }} onPublished={(post) => { const background = resolveIjamboBackground(post.backgroundId); const theme = background.isLegacy ? ({ "legacy-01": "burgundy", "legacy-02": "cream", "legacy-03": "sunrise", "legacy-04": "midnight", "legacy-05": "royal" } as Record<string, IjamboPost["theme"]>)[background.id] || "custom" : "custom"; const normalized = { ...post, theme } as IjamboPost; setPosts((current) => current.some((item) => item.id === normalized.id) ? current.map((item) => item.id === normalized.id ? normalized : item) : [normalized, ...current]); if (!editingPost) setActive(0); setStudioOpen(false); setEditingPost(null); if (!editingPost) requestAnimationFrame(() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })); toast(editingPost ? "Your changes were saved." : "Your Ijambo post is now published."); }}/></Suspense>}

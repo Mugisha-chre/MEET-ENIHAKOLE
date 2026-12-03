@@ -3,7 +3,7 @@ import { v2 as cloudinary } from "cloudinary";
 import { Router } from "express";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
-import { isAllowlistedSystemAdminEmail, optionalAuth, requireAuth, requireRegisteredAuth, requireSystemAdmin } from "../middleware/auth.js";
+import { optionalAuth, requireAuth, requireRegisteredAuth, requireSystemAdmin } from "../middleware/auth.js";
 import { IjamboAudio } from "../models/IjamboAudio.js";
 import { IjamboAudioFavorite } from "../models/IjamboAudioFavorite.js";
 import { User } from "../models/User.js";
@@ -149,8 +149,7 @@ router.get("/:id", requireRegisteredAuth, async (req, res) => {
     if (!track) return res.status(404).json({ error: "Audio track not found." });
     if (!track.active || track.deletedAt) {
       const user = await User.findById(req.auth!.userId).select("email platformRole accountStatus canCreateIjambo").lean();
-      const isAdmin = Boolean(user && user.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(user.email));
-      if (!user || user.accountStatus !== "active" || (!isAdmin && user.canCreateIjambo !== true)) return res.status(404).json({ error: "Audio track not found." });
+      if (!user || user.accountStatus !== "active") return res.status(404).json({ error: "Audio track not found." });
     }
     const isStarred = req.auth && !req.auth.isGuest
       ? Boolean(await IjamboAudioFavorite.exists({ user: req.auth.userId, audio: track._id }))

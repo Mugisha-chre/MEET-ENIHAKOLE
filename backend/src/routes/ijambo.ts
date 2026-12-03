@@ -77,9 +77,9 @@ async function requireCreator(req: Request, res: Response, next: NextFunction) {
   if (!req.auth || req.auth.isGuest) return res.status(401).json({ error: "Sign in to create Ijambo posts." });
   try {
     const user = await User.findById(req.auth.userId).select("email platformRole accountStatus canCreateIjambo").lean();
-    const admin = Boolean(user?.platformRole === "system_admin" && user.email && isAllowlistedSystemAdminEmail(user.email));
-    if (!user || user.accountStatus !== "active" || (!admin && user.canCreateIjambo !== true)) {
-      return res.status(403).json({ error: "Ijambo creator access is not enabled for your account." });
+    // Every active signed-in account may create Ijambo posts (no per-user permission any more).
+    if (!user || user.accountStatus !== "active") {
+      return res.status(403).json({ error: "Your account is not active, so it cannot create Ijambo posts." });
     }
     next();
   } catch { return res.status(503).json({ error: "Could not verify Ijambo creator permission. Please try again." }); }
