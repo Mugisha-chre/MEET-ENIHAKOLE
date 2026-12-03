@@ -1016,8 +1016,8 @@ function MobilePillNav({ active, goTab }: { active: string; goTab: (event: React
   };
   return (
     <nav className={`mobile-pill-nav mpn-${active === "create" ? "on-create" : active}`} aria-label="Mobile navigation">
-      <div className={`mpn-pill ${user ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""} ${active === "ijambo" ? "mpn-ij" : ""}`}>
-        <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
+      <div className={`mpn-pill ${user ? "mpn-has-create" : "mpn-two"} ${active === "recordings" ? "mpn-rec" : ""} ${active === "ijambo" ? "mpn-ij" : ""} ${active === "create" && user ? "mpn-cr" : ""}`}>
+        <span className={`mpn-thumb ${active === "home" || active === "recordings" || active === "ijambo" || (active === "create" && user) ? "" : "mpn-thumb-hidden"}`} aria-hidden="true"/>
         <Link to="/" onClick={(event) => goTab(event, "/", "home")} className={`mpn-item ${active === "home" ? "mpn-item-active" : ""}`} aria-current={active === "home" ? "page" : undefined}><Home size={20}/><span>Home</span></Link>
         <Link to="/ijambo" onClick={(event) => goTab(event, "/ijambo", "ijambo")} className={`mpn-item ${active === "ijambo" ? "mpn-item-active" : ""}`} aria-current={active === "ijambo" ? "page" : undefined}><BookOpen size={20}/><span>Ijambo</span></Link>
         {user && <button type="button" className={`mpn-create ${active === "create" ? "mpn-create-active" : ""}`} aria-label={meetingCreator ? "Create prayer or meeting" : "Create an Ijambo post"} onClick={onCreate} aria-current={active === "create" ? "page" : undefined}><Plus size={active === "create" ? 20 : 26} strokeWidth={2.4}/><span>Create</span></button>}

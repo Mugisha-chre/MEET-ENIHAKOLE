@@ -5901,3 +5901,13 @@ html::-webkit-scrollbar, html *::-webkit-scrollbar { display: none !important; w
   .mpn-create.mpn-create-active { display: flex; align-items: center; justify-content: center; width: 116px; border-radius: 999px; font-size: 14px; font-weight: 700; letter-spacing: .01em; line-height: 1; white-space: nowrap; }
   .mpn-create.mpn-create-active span { display: block; margin-left: 8px; animation: mpn-label .18s ease-out; }
 }
+
+/* Create tab: the same sliding highlight used by Home, Ijambo and Recorded now glides to the Create button (no more instant swap).
+   The Create button itself stays transparent so the moving highlight is what the person sees. Home/Ijambo/Recorded -> Create and back all animate. */
+@media (max-width: 720px) {
+  .mpn-pill.mpn-cr .mpn-thumb { transform: translate3d(96px, 0, 0); }
+  .mpn-create.mpn-create-active, :root[data-theme="light"] .mpn-create.mpn-create-active { background: transparent; box-shadow: none; color: #fff; }
+  .mpn-create.mpn-create-active svg, .mpn-create.mpn-create-active span { color: #fff; }
+  .mpn-create:not(.mpn-create-active) { position: relative; z-index: 1; }
+  .mpn-create.mpn-create-active { position: relative; z-index: 1; }
+}
