@@ -724,12 +724,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .button-danger { color: #fff8f7; }
 
 /* Navigation and scroll surfaces are bounded so the top bar and mobile nav remain fixed. */
-:root { scrollbar-color: #8f2141 transparent; scrollbar-width: thin; }
-* { scrollbar-width: thin; scrollbar-color: #8f2141 transparent; }
-*::-webkit-scrollbar { width: 14px; height: 14px; }
-*::-webkit-scrollbar-track { background: transparent; }
-*::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 9px; background: #8f2141; background-clip: padding-box; }
-*::-webkit-scrollbar-thumb:hover { background: #a92b4e; background-clip: padding-box; }
+/* Scrollbars are the browser's own (see the final "native scrollbar" block): no inset, no rounding, no show/hide delay. */
 .app-shell { height: 100dvh; min-height: 0; overflow: hidden; }
 .main-shell { height: 100dvh; min-height: 0; overflow: hidden; }
 .main-content { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; }
@@ -944,12 +939,6 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
   .participant-name-copy b { max-width: 115px; }
 }
 @media (max-width: 720px) {
-  *::-webkit-scrollbar { width: 7px; height: 7px; }
-  *::-webkit-scrollbar-thumb { border-width: 2px; }
-  *::-webkit-scrollbar-thumb { background: transparent; border-color: transparent; }
-  html.is-scrolling *::-webkit-scrollbar-thumb { background: #8f2141; background-clip: padding-box; }
-  * { scrollbar-color: transparent transparent; }
-  html.is-scrolling * { scrollbar-color: #8f2141 transparent; }
 }
 
 
@@ -4757,7 +4746,8 @@ html.ijambo-route .page-footer, html.ijambo-route .pwa-install { display: none; 
 .ij-near { transform: translateZ(0); will-change: transform; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .ij-body, .ij-caption { transition: none; } }
 
-@media (max-width: 720px) { .mpn-pill.mpn-ij { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(34,23,29,.82); } :root[data-theme="light"] .mpn-pill.mpn-ij { background: rgba(255,255,255,.86); } }
+/* One constant pill look on every page (it used to change on Ijambo, which flashed the bar when switching). */
+@media (max-width: 720px) { .mpn-pill { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(34,23,29,.82); } :root[data-theme="light"] .mpn-pill { background: rgba(255,255,255,.86); } }
 .ij-sound i, .ij-menu svg { pointer-events: none; }
 
 /* Ijambo creator studio: isolated from the conferencing shell and sized for low-end mobile screens. */
@@ -5843,45 +5833,58 @@ button.profile-edit-field-row:hover { border-color: rgba(214,160,178,.6); backgr
   .mpn-item, .mpn-create { margin: 0; align-self: center; }
   .mpn-item svg, .mpn-create svg { display: block; }
   /* Instant active state: the active link paints its own highlight and white text in the same frame as the tap (no slide, no colour fade). */
-  .mpn-thumb { display: none; }
-  .mpn-item { transition: none; }
-  .mpn-item.mpn-item-active { background: linear-gradient(145deg, var(--mpn-accent-2), var(--mpn-accent)); box-shadow: 0 3px 9px rgba(143, 33, 65, .35); }
-  .mpn-item.mpn-item-active, .mpn-item.mpn-item-active svg, .mpn-item.mpn-item-active span { color: #fff; }
-  .mpn-item.mpn-item-active span { animation: none; }
+  /* The highlight still slides sideways (transform only, GPU), while the tapped link turns white in the same frame: no colour transition, no label fade. */
+  .mpn-thumb { display: block; transition: transform .16s cubic-bezier(.3, .8, .3, 1); }
+  .mpn-item, .mpn-item svg, .mpn-item span { transition: none !important; }
+  .mpn-item, .mpn-item:visited, .mpn-item:hover, .mpn-item:focus, .mpn-item:active { color: var(--mpn-icon); background: transparent; box-shadow: none; }
+  .mpn-item.mpn-item-active, .mpn-item.mpn-item-active:visited, .mpn-item.mpn-item-active:hover, .mpn-item.mpn-item-active:focus, .mpn-item.mpn-item-active:active,
+  .mpn-item.mpn-item-active svg, .mpn-item.mpn-item-active span { color: #fff !important; background: transparent; box-shadow: none; }
+  .mpn-item.mpn-item-active span { animation: none !important; }
   .mpn-item:active svg { transform: none; }
   .mpn-pill { transition: none; }
 }
 /* Ijambo profile circle (phones): exactly the top bar profile button (same ring, size and avatar). */
 @media (max-width: 720px) {
   .ij-profile-float { width: auto; height: auto; }
-  .ij-profile-float .profile-trigger-circle { box-sizing: border-box; display: flex; align-items: center; justify-content: center; width: auto; height: auto; padding: 3px; gap: 0; border: 2px solid #a62b4d; border-radius: 50%; background: var(--bg); color: inherit; }
+  .ij-profile-float .profile-trigger-circle { box-sizing: border-box; display: flex; align-items: center; justify-content: center; width: auto; height: auto; padding: 3px; gap: 0; border: 2px solid #a62b4d; border-radius: 50%; background: transparent; color: inherit; }
   :root[data-theme="light"] .ij-profile-float .profile-trigger-circle { border-color: #8f2141; }
   .ij-profile-float .profile-trigger-circle .profile-avatar, .ij-profile-float .profile-trigger-circle .profile-photo.profile-avatar { width: 38px; height: 38px; border-radius: 50%; }
-  .ij-profile-float .profile-trigger-circle:hover, .ij-profile-float .profile-trigger-circle.profile-trigger-open { background: var(--bg); border-color: #a62b4d; }
+  .ij-profile-float .profile-trigger-circle:hover, .ij-profile-float .profile-trigger-circle.profile-trigger-open { background: transparent; border-color: #a62b4d; }
   :root[data-theme="light"] .ij-profile-float .profile-trigger-circle:hover, :root[data-theme="light"] .ij-profile-float .profile-trigger-circle.profile-trigger-open { border-color: #8f2141; }
   .ij-profile-login { box-sizing: border-box; width: 48px; height: 48px; padding: 0; border: 2px solid #a62b4d; background: var(--bg); color: inherit; }
   :root[data-theme="light"] .ij-profile-login { border-color: #8f2141; }
-  .ij-profile-mode .ij-owner-tools { top: calc(72px + env(safe-area-inset-top, 0px)); }
+  .ij-profile-mode .ij-owner-tools { top: calc(14px + env(safe-area-inset-top, 0px)); right: 70px; height: 48px; flex-direction: row; align-items: center; gap: 8px; }
   .ij-create.ij-create-desktop { display: none; }
 }
 /* Filter sheet: arrow and label share one line. */
 .prayer-filter-line { display: inline-flex; align-items: center; gap: 7px; }
 .prayer-filter-choices button svg { margin-bottom: 0; }
 .prayer-filter-choices button { min-height: 48px; }
-/* Scrollbars: native, flat, dark red, flush with the screen edge, always painted so they react instantly. */
-html *::-webkit-scrollbar-thumb { border: 0; border-radius: 0; background: #8f2141; }
-html *::-webkit-scrollbar-thumb:hover { background: #a92b4e; }
-html *::-webkit-scrollbar-track { background: transparent; }
-html *::-webkit-scrollbar { width: 10px; height: 10px; }
+/* Native scrollbar: the browser's normal flat bar in dark red, flush with the screen edge (no gutter, no margin), always painted so it reacts instantly.
+   Elements that deliberately hide their bar (scrollbar-width: none on a class) keep doing so; zero-specificity :where() never overrides them. */
+:where(html, html *) { scrollbar-width: auto; scrollbar-color: auto; }
+html::-webkit-scrollbar, html *::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+html::-webkit-scrollbar-track, html *::-webkit-scrollbar-track { background: transparent; }
+html::-webkit-scrollbar-thumb, html *::-webkit-scrollbar-thumb { border: 0; border-radius: 0; background: #8f2141; }
+html::-webkit-scrollbar-thumb:hover, html *::-webkit-scrollbar-thumb:hover { background: #a92b4e; }
+html::-webkit-scrollbar-corner, html *::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) { :where(html, html *) { scrollbar-color: #8f2141 transparent; } }
+.main-content, .modal-scroll-body, .schedule-modal-content, .auth-modal-content, .schedule-success { scrollbar-gutter: auto; }
 @media (max-width: 720px) {
-  html, html * { scrollbar-width: thin; scrollbar-color: #8f2141 transparent; }
-  html *::-webkit-scrollbar { width: 6px; height: 6px; }
-  html *::-webkit-scrollbar-thumb { background: #8f2141; border: 0; border-radius: 0; }
+  html::-webkit-scrollbar, html *::-webkit-scrollbar { width: 6px; height: 6px; }
 }
 /* Recorded prayers loading: minimal, calm placeholder cards. */
-.audio-card-skeleton .audio-card-stage { min-height: 132px; display: grid; align-content: center; }
+.audio-card-skeleton .audio-card-stage { min-height: 242px; display: grid; align-content: center; }
+.management-recording-grid.is-loading { width: 100%; }
+@media (max-width: 520px) { .audio-card-skeleton .audio-card-stage { min-height: 226px; } .management-recording-grid.is-loading .audio-card-skeleton:nth-child(n+4) { display: none; } }
 .audio-card-skeleton .audio-card-body { display: grid; justify-items: center; gap: 12px; }
 .audio-card-skeleton .audio-skel-icon { margin-bottom: 0; }
 .audio-card-skeleton .audio-skel { animation-duration: 1.6s; }
 /* Ijambo create-post opening: short loading cover. */
 .ij-creator-loading { position: absolute; inset: 0; z-index: 31; }
+
+/* Toasts and tips on phones sit above the floating bottom navigation instead of covering it. */
+@media (max-width: 720px) {
+  html:not(.ijambo-studio-open) body:has(.mobile-pill-nav) > .toast-message,
+  html:not(.ijambo-studio-open) body:has(.mobile-pill-nav) > .global-tip-lane { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+}

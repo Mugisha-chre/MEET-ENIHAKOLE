@@ -232,15 +232,15 @@ function IjamboPageInner() {
     // A short loading cover (about 1.5s) while the creator is prepared; the creator code is fetched in the background meanwhile.
     // The request stays pending until it fires, so it survives the page being re-mounted by a route change.
     const open = () => {
-      if (!getRegisteredAuthToken()) { flags.__ijamboCreatePending = false; return; }
+      if (!getRegisteredAuthToken()) { flags.__ijamboCreatePending = false; window.dispatchEvent(new CustomEvent("ijambo-create-release")); return; }
       if (creatorTimer.current) return;
       void import("./IjamboStudio");
       setCreatorLoading(true);
-      creatorTimer.current = window.setTimeout(() => { creatorTimer.current = 0; flags.__ijamboCreatePending = false; setCreatorLoading(false); setStudioOpen(true); }, 1500);
+      creatorTimer.current = window.setTimeout(() => { creatorTimer.current = 0; flags.__ijamboCreatePending = false; window.dispatchEvent(new CustomEvent("ijambo-create-release")); setCreatorLoading(false); setStudioOpen(true); }, 1500);
     };
     if (flags.__ijamboCreatePending) open();
     window.addEventListener("ijambo-create-post", open);
-    return () => { window.removeEventListener("ijambo-create-post", open); window.clearTimeout(creatorTimer.current); creatorTimer.current = 0; };
+    return () => { window.removeEventListener("ijambo-create-post", open); window.clearTimeout(creatorTimer.current); creatorTimer.current = 0; window.dispatchEvent(new CustomEvent("ijambo-create-release")); };
   }, []);
 
   // Wait (briefly) for the verse font so text never visibly swaps after the page appears.

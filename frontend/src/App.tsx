@@ -461,17 +461,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let resetTimer = 0;
-    const onScroll = () => {
-      if (!document.documentElement.classList.contains("is-scrolling")) document.documentElement.classList.add("is-scrolling");
-      window.clearTimeout(resetTimer);
-      resetTimer = window.setTimeout(() => document.documentElement.classList.remove("is-scrolling"), 850);
-    };
-    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    return () => { document.removeEventListener("scroll", onScroll, true); window.clearTimeout(resetTimer); document.documentElement.classList.remove("is-scrolling"); };
-  }, []);
-
-  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (themeColor) themeColor.content = theme === "light" ? "#fbf7f2" : "#130d10";
@@ -974,6 +963,16 @@ function HelpSupportModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+// While the Ijambo creator is being prepared from another tab, that tab stays highlighted instead of Ijambo.
+const createHold = { value: null as string | null, subs: new Set<() => void>() };
+const setCreateHold = (next: string | null) => { if (createHold.value === next) return; createHold.value = next; createHold.subs.forEach((fn) => fn()); };
+const subscribeCreateHold = (fn: () => void) => { createHold.subs.add(fn); return () => { createHold.subs.delete(fn); }; };
+const readCreateHold = () => createHold.value;
+if (typeof window !== "undefined") {
+  window.addEventListener("ijambo-create-hold", (event) => setCreateHold((event as CustomEvent<string>).detail || null));
+  window.addEventListener("ijambo-create-release", () => setCreateHold(null));
+}
+
 /** Floating bottom navigation (phones). Shared by the workspace pages and the prayer/meeting details page. */
 function MobilePillNav({ active, goTab }: { active: string; goTab: (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => void }) {
   const { user, openSchedule } = useAppContext();
@@ -984,7 +983,11 @@ function MobilePillNav({ active, goTab }: { active: string; goTab: (event: React
     if (meetingCreator) { openSchedule(false); return; }
     (window as unknown as { __ijamboCreatePending?: boolean }).__ijamboCreatePending = true;
     if (/^\/ijambo(?:\/|$)/.test(window.location.pathname)) window.dispatchEvent(new CustomEvent("ijambo-create-post"));
-    else startTransition(() => navigate("/ijambo"));
+    else {
+      // Keep the current tab highlighted until the creator itself opens; Ijambo only becomes active once the user is back from it.
+      if (active !== "ijambo") window.dispatchEvent(new CustomEvent("ijambo-create-hold", { detail: active }));
+      startTransition(() => navigate("/ijambo"));
+    }
   };
   return (
     <nav className={`mobile-pill-nav mpn-${active}`} aria-label="Mobile navigation">
@@ -1008,7 +1011,8 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   const [pendingActive, setPendingActive] = useState<string | null>(null);
   useEffect(() => { setPendingActive(null); }, [location.pathname]);
   useEffect(() => { const open = () => setMobileNavOpen(true); window.addEventListener("ijambo-menu", open); return () => window.removeEventListener("ijambo-menu", open); }, [setMobileNavOpen]);
-  const active = pendingActive ?? routeActive;
+  const holdTab = useSyncExternalStore(subscribeCreateHold, readCreateHold, readCreateHold);
+  const active = pendingActive ?? (holdTab && routeActive === "ijambo" ? holdTab : routeActive);
   const navigate = useNavigate();
   // Bottom bar: highlight moves instantly, and the (heavier) page swap runs as a low-priority transition so the slide never stutters.
   const goTab = (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => {
