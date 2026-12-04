@@ -4657,7 +4657,7 @@ html.keyboard-visible .messages-modal-backdrop, html.keyboard-visible .messages-
 /* ───────── Ijambo — Word of God (full-screen, snap-scrolling verse cards) ───────── */
 html.ijambo-route .main-content { padding: 0; overflow: hidden; position: relative; scrollbar-gutter: auto; }
 html.ijambo-route .page-footer, html.ijambo-route .pwa-install { display: none; }
-@media (max-width: 720px) { html.ijambo-route .main-shell:not(.ij-user-topbar) .topbar, html.ijambo-route .main-shell:not(.ij-user-topbar) > header { display: none; } }
+/* (top bar is now a floating profile circle on phones: see end of file) */
 .ij-page { position: absolute; inset: 0; display: flex; justify-content: center; background: #0d080b; }
 .ij-stage { position: relative; width: 100%; height: 100%; max-width: 460px; }
 @media (min-width: 721px) { .ij-page { padding: 14px 0; } .ij-stage { border-radius: 28px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.07); } .ij-menu { display: none !important; } }
@@ -6166,3 +6166,110 @@ html::-webkit-scrollbar, html *::-webkit-scrollbar { display: none !important; w
 /* Sheets must layer above the persistent mobile navigation, not merely above editor content. */
 .ij-studio-immersive.is-overlay-open { z-index: 100002 !important; }
 .ij-studio-immersive .ij-studio-layer:has(.ij-layer-editable:focus) { touch-action: auto; cursor: text; }
+
+/* ===== Ijambo creator UX update: filter-style toolbar buttons, compact primary Publish, lower tools, sheets above the nav ===== */
+/* Close / undo / redo share the Filter button look (1px border, same fill and colours). */
+.ij-studio-immersive .ij-studio-toolbar > button:not(.ij-studio-toolbar-publish) { border: 1px solid var(--line-strong); border-radius: 999px; color: inherit; background: rgba(255,255,255,.04); }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toolbar > button:not(.ij-studio-toolbar-publish) { border-color: #e8dad4; color: #4a2c37; background: #fffdf9; }
+/* Publish: shorter primary button in the app's dark red. */
+:root .ij-studio-immersive .ij-studio-toolbar > button.ij-studio-toolbar-publish { height: 32px; min-width: 78px; padding: 0 13px; border: 1px solid rgba(238,152,173,.2); border-radius: 999px; color: #fff8f7; background: linear-gradient(130deg, #a12b4d, #7f1b3a); box-shadow: 0 6px 18px rgba(113,22,51,.2); font: 800 11px Manrope, sans-serif; }
+:root .ij-studio-immersive .ij-studio-toolbar > button.ij-studio-toolbar-publish:hover:not(:disabled) { background: linear-gradient(130deg, #b43357, #922040); }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-toolbar > button.ij-studio-toolbar-publish { border-color: #7f1b3a; color: #fff; background: linear-gradient(130deg, #a12b4d, #7f1b3a); }
+/* Colour slider: no label, centred vertically on the card area. */
+.ij-studio-color-rail { top: 50%; }
+html.ijambo-create-route .ij-studio-embedded .ij-studio-color-rail { position: absolute; top: 50%; }
+/* The Music / Backgrounds / Add text / Shapes row sits lower, closer to the bottom navigation. */
+@media (max-width: 720px) {
+  html.ijambo-create-route .ij-studio-embedded { bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important; }
+  html.ijambo-create-route .ij-studio-embedded .ij-studio-canvas { height: min(100%, calc(100dvh - 206px)); }
+}
+/* Sheets (music, backgrounds, text, shapes) hide the bottom navigation and Install button so their content is fully visible. */
+html.ij-overlay-open .mobile-pill-nav, html.ij-overlay-open .mobile-bottom-nav, html.ij-overlay-open .pwa-install { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+/* Keyboard open while typing on the card: the bottom navigation stays at the screen bottom (behind the keyboard). */
+@media (max-width: 720px) {
+  html.ij-kb-open .mobile-pill-nav, html.ij-kb-open .pwa-install { margin-bottom: calc(-1 * var(--ij-kb-shift, 0px)) !important; transition: none !important; }
+}
+/* Drag handle keeps a normal, comfortable height (never squeezed by long lists) and is a larger touch target. */
+.ij-audio-sheet-handle { position: relative; flex: 0 0 auto !important; align-self: stretch; width: 100% !important; height: 28px !important; min-height: 28px !important; margin: -6px 0 2px !important; background: transparent !important; touch-action: none !important; }
+.ij-audio-sheet-handle::after { content: ""; position: absolute; top: 50%; left: 50%; width: 40px; height: 4px; border-radius: 9px; background: #555c62; transform: translate(-50%, -50%); }
+:root[data-theme="light"] .ij-audio-sheet-handle::after { background: #d2bfc7; }
+/* Add text bottom sheet. */
+.ij-text-type-options { display: grid; gap: 8px; }
+.ij-text-type-options button { display: flex; min-height: 56px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; padding: 10px 16px; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; color: #f5e7ec; background: #1b2025; font: 800 13px Manrope, sans-serif; text-align: left; }
+.ij-text-type-options button small { color: #92969d; font: 600 10px Manrope, sans-serif; }
+:root[data-theme="light"] .ij-text-type-options button { border-color: rgba(91,42,57,.16); color: #5a2a39; background: #f6ece7; }
+:root[data-theme="light"] .ij-text-type-options button small { color: #8b747d; }
+/* Fingers drag/pinch/rotate text and the music chip; a focused text box returns to native editing gestures. */
+.ij-studio-immersive .ij-layer-editable:not(:focus) { touch-action: none; }
+.ij-studio-immersive .ij-studio-music-chip { touch-action: none; user-select: none; -webkit-user-select: none; }
+.ij-studio-immersive .ij-studio-canvas { touch-action: none; }
+.ij-studio-immersive .ij-studio-text-tool > button span { color: #b8aeb3; font-weight: 700; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-text-tool > button { border: 0; color: #5a2a39; background: transparent; }
+:root[data-theme="light"] .ij-studio-immersive .ij-studio-text-tool > button span { color: #6f5a62; }
+
+/* Add music: filters scroll with content (search stays fixed); X icons match other modals */
+.ij-audio-picker-content > .ij-audio-filter-tabs, .ij-audio-picker-content > .ij-audio-chips { min-width: 0; max-width: 100%; padding-top: 2px; }
+.ij-audio-search button { display: grid; place-items: center; flex: 0 0 auto; padding: 0; line-height: 1; cursor: pointer; }
+.ij-audio-search input[type="search"] { -webkit-appearance: none; appearance: none; }
+.ij-audio-search input[type="search"]::-webkit-search-cancel-button, .ij-audio-search input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+
+/* Ijambo: heart pops 15px above the finger (bottom edge of the heart sits 15px over the tap point) */
+.ij-burst { margin: -58px 0 0 -29px; }
+/* Ijambo: centre sound state shown for 2.5s after a single tap (mute / unmute) */
+.ij-sound-flash { position: absolute; z-index: 6; top: 50%; left: 50%; display: grid; place-items: center; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 50%; color: #fff; background: rgba(12,6,9,.55); backdrop-filter: blur(6px); pointer-events: none; opacity: 0; animation: ij-sound-flash 2.5s ease forwards; }
+@keyframes ij-sound-flash { 0% { opacity: 0; transform: scale(.7); } 8% { opacity: 1; transform: scale(1.06); } 14% { transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: scale(1); } }
+
+/* Phones: Ijambo is full screen. The top bar is hidden; only the profile circle floats at the top right. */
+@media (max-width: 720px) {
+  html.ijambo-route .main-shell .topbar { position: fixed; top: 0; right: 0; left: auto; z-index: 12; width: auto; height: auto; padding: calc(14px + env(safe-area-inset-top, 0px)) 14px 0 0; border: 0; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; pointer-events: none; }
+  html.ijambo-route .main-shell .topbar .mobile-menu-button, html.ijambo-route .main-shell .topbar .breadcrumb, html.ijambo-route .main-shell .topbar .theme-toggle, html.ijambo-route .main-shell .topbar .topbar-create { display: none !important; }
+  html.ijambo-route .main-shell .topbar .topbar-actions, html.ijambo-route .main-shell .topbar .profile-menu { pointer-events: auto; }
+  html.ijambo-route .main-shell .topbar .profile-menu { padding: 0; border: 0; }
+  html.ijambo-route .main-shell .topbar .profile-trigger .profile-name, html.ijambo-route .main-shell .topbar .profile-trigger .profile-chevron { display: none; }
+  html.ijambo-route .main-shell .topbar .profile-trigger { box-sizing: border-box; padding: 1px; gap: 0; border: 2px solid #a62b4d; border-radius: 50%; background: transparent; }
+  html.ijambo-route .main-shell .topbar .profile-trigger .profile-avatar, html.ijambo-route .main-shell .topbar .profile-trigger .profile-photo.profile-avatar { width: 38px; height: 38px; border-radius: 50%; }
+  /* the in-page owner tools sit left of the profile circle */
+  html.ijambo-route .ij-profile-mode .ij-owner-tools { right: 70px; }
+  /* Side menu above the bottom navigation and the scrim above everything but the menu */
+  .sidebar { z-index: 100020; }
+  .mobile-scrim { z-index: 100019; }
+}
+@media (max-width: 720px) {
+  .sidebar { background: #140d10; }
+  :root[data-theme="light"] .sidebar { background: #fffdf9; }
+}
+
+/* ===== Recorded prayers: audio list rows (square play button, title + date, duration, waveform scrubber) ===== */
+.rec-list { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 860px; margin: 0 auto; }
+.rec-list > .lazy-mount { display: block; width: 100%; }
+.rec-row { --rec-accent: var(--gold); --rec-on-accent: #1d130f; --rec-btn: var(--bg-soft); display: block; width: 100%; min-width: 0; padding: 8px 4px; color: var(--text); content-visibility: auto; contain-intrinsic-size: auto 72px; }
+.rec-row-main { display: flex; align-items: center; gap: 16px; min-height: 56px; }
+.rec-play { flex: 0 0 auto; display: grid; place-items: center; width: 56px; height: 56px; padding: 0; border: 0; border-radius: 16px; color: var(--rec-accent); background: var(--rec-btn); cursor: pointer; transition: transform .15s ease, background-color .2s ease, color .2s ease; }
+.rec-play:active:not(:disabled) { transform: scale(.94); }
+.rec-play:disabled { opacity: 1; cursor: default; }
+.rec-row-active .rec-play { color: var(--rec-on-accent); background: var(--rec-accent); }
+.rec-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.rec-info b { overflow: hidden; color: var(--text); font-size: 15px; font-weight: 600; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.rec-info span { overflow: hidden; color: var(--quiet); font-size: 12px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.rec-duration { flex: 0 0 auto; align-self: flex-end; padding-bottom: 6px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rec-expand { position: relative; padding: 14px 0 4px; animation: rec-expand-in .22s ease both; }
+.rec-expand audio { display: none; }
+@keyframes rec-expand-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.rec-scrub { position: relative; height: 40px; }
+.rec-scrub-track { position: absolute; left: 0; right: 0; top: 0; height: 22px; }
+.rec-scrub-track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line-strong); }
+.rec-scrub-wave { position: absolute; left: 0; top: 50%; width: var(--p, 0%); height: 14px; transform: translateY(-50%); background: var(--rec-accent); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 14'%3E%3Cpath d='M0 7Q1.5 0 3 7T6 7T9 7T12 7' fill='none' stroke='black' stroke-width='1.4'/%3E%3C/svg%3E") left center / 12px 14px repeat-x; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 14'%3E%3Cpath d='M0 7Q1.5 0 3 7T6 7T9 7T12 7' fill='none' stroke='black' stroke-width='1.4'/%3E%3C/svg%3E") left center / 12px 14px repeat-x; }
+.rec-scrub-thumb { position: absolute; left: var(--p, 0%); top: 50%; width: 2px; height: 20px; border-radius: 2px; transform: translate(-1px, -50%); background: var(--text); }
+.rec-scrub-input { position: absolute; left: 0; top: 0; width: 100%; height: 22px; margin: 0; opacity: 0; cursor: pointer; touch-action: pan-y; }
+.rec-scrub-time { position: absolute; top: 25px; left: clamp(0px, calc(var(--p, 0%) - 18px), calc(100% - 38px)); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.rec-error { display: block; padding-top: 2px; color: var(--danger); font-size: 11px; }
+.rec-skel { display: block; border-radius: 8px; background: linear-gradient(90deg, var(--bg-soft), var(--line-strong), var(--bg-soft)); background-size: 220% 100%; animation: admin-skeleton-shimmer 1.4s ease-in-out infinite; }
+.rec-skel-play { flex: 0 0 auto; width: 56px; height: 56px; border-radius: 16px; }
+.rec-skel-title { width: 46%; height: 14px; }
+.rec-skel-line { width: 28%; height: 10px; }
+.rec-skel-dur { flex: 0 0 auto; align-self: flex-end; width: 36px; height: 10px; margin-bottom: 6px; }
+.rec-row-skeleton { pointer-events: none; }
+:root[data-theme="light"] .rec-row { --rec-accent: var(--burgundy); --rec-on-accent: #fff; --rec-btn: #f3e8ea; }
+:root[data-theme="light"] .rec-scrub-thumb { background: var(--burgundy); }
+@media (max-width: 520px) { .rec-row-main { gap: 13px; } .rec-play, .rec-skel-play { width: 52px; height: 52px; border-radius: 15px; } }
+@media (prefers-reduced-motion: reduce) { .rec-skel { animation: none; } .rec-expand { animation: none; } .rec-play { transition: none; } }

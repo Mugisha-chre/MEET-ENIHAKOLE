@@ -31,4 +31,6 @@ export type IjamboEditorDraft = {
   // Centre of the music chip as a percentage of the card; null/undefined keeps the default bottom-left spot.
   audioChipX?: number | null;
   audioChipY?: number | null;
+  audioChipScale?: number | null;
+  audioChipRotation?: number | null;
 };

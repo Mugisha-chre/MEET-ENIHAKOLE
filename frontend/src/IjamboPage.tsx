@@ -62,14 +62,33 @@ interface PostCardProps { post: IjamboPost; index: number; near: boolean; liked:
 const PostCard = memo(function PostCard({ post, index, near, liked, saved, first, manageable, soundWanted, soundBlocked, onToggleSound, onLike, onSave, onShare, onEdit, onDelete }: PostCardProps) {
   const [burst, setBurst] = useState<{ n: number; x: number; y: number } | null>(null);
   const lastTap = useRef(0);
+  const tapTimer = useRef<number | undefined>(undefined);
+  const flashTimer = useRef<number | undefined>(undefined);
+  const [soundFlash, setSoundFlash] = useState<{ n: number; on: boolean } | null>(null);
+  useEffect(() => () => { window.clearTimeout(tapTimer.current); window.clearTimeout(flashTimer.current); }, []);
   const sizeClass = post.text.length <= 48 ? "ij-q-xl" : post.text.length <= 80 ? "ij-q-lg" : "ij-q-md";
   const handleTap = (event: React.MouseEvent) => {
     if ((event.target as HTMLElement).closest("button")) return;
     const now = Date.now();
     if (now - lastTap.current < 320) {
+      // Double tap: like. The heart appears 15px above the finger so it is never hidden by it.
+      window.clearTimeout(tapTimer.current);
       const rect = event.currentTarget.getBoundingClientRect();
-      onLike(post.id, true); setBurst((b) => ({ n: (b?.n ?? 0) + 1, x: event.clientX - rect.left, y: event.clientY - rect.top })); lastTap.current = 0;
-    } else lastTap.current = now;
+      onLike(post.id, true); setBurst((b) => ({ n: (b?.n ?? 0) + 1, x: event.clientX - rect.left, y: event.clientY - rect.top - 15 })); lastTap.current = 0;
+    } else {
+      lastTap.current = now;
+      // Single tap (no second tap within the double-tap window): mute / unmute the music and flash the new state in the centre for 2.5s.
+      if (post.audio) {
+        window.clearTimeout(tapTimer.current);
+        tapTimer.current = window.setTimeout(() => {
+          const nowOn = soundWanted && soundBlocked ? true : !soundWanted;
+          onToggleSound();
+          setSoundFlash((f) => ({ n: (f?.n ?? 0) + 1, on: nowOn }));
+          window.clearTimeout(flashTimer.current);
+          flashTimer.current = window.setTimeout(() => setSoundFlash(null), 2500);
+        }, 300);
+      }
+    }
   };
   const backgroundId = post.backgroundId || LEGACY_BACKGROUND_BY_THEME[post.theme] || "legacy-01";
   const background = resolveIjamboBackground(backgroundId);
@@ -84,7 +103,7 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
         const isShape = layer.type === "circle" || layer.type === "rectangle" || layer.type === "square";
         const shapeStyle: React.CSSProperties = isShape ? { width: `${layer.shapeWidth || (layer.type === "rectangle" ? 46 : 22)}%`, height: layer.type === "circle" || layer.type === "square" ? "auto" : `${layer.shapeHeight || 15}%`, aspectRatio: layer.type === "circle" || layer.type === "square" ? "1 / 1" : undefined, backgroundColor: layer.style.color, opacity: layer.shapeOpacity ?? .24, borderRadius: layer.type === "circle" ? "50%" : layer.type === "square" ? "8%" : "9px" } : {};
         return <div key={layer.id} className={`ij-published-layer ${isShape ? `is-shape is-${layer.type}` : ""}`} style={{ left: `${layer.x}%`, top: `${layer.y}%`, transform: `translate(-50%, -50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, color: layer.style.color, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align, ...shapeStyle }}>{isShape ? null : layer.text}</div>;
-      })}{post.reference && !post.layers.some((layer) => layer.source === "reference") && <div className="ij-published-ref">{post.reference}</div>}{post.audio && post.audioDisplay !== "none" && post.audioChipX != null && post.audioChipY != null && <div className={`ij-published-music is-placed ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`} style={{ left: `${post.audioChipX}%`, top: `${post.audioChipY}%`, bottom: "auto", transform: "translate(-50%, -50%)" }}><span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}</div></div> : <div className="ij-body">
+      })}{post.reference && !post.layers.some((layer) => layer.source === "reference") && <div className="ij-published-ref">{post.reference}</div>}{post.audio && post.audioDisplay !== "none" && post.audioChipX != null && post.audioChipY != null && <div className={`ij-published-music is-placed ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`} style={{ left: `${post.audioChipX}%`, top: `${post.audioChipY}%`, bottom: "auto", transform: `translate(-50%, -50%) scale(${post.audioChipScale ?? 1}) rotate(${post.audioChipRotation ?? 0}deg)` }}><span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}</div></div> : <div className="ij-body">
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
         <div className="ij-ref"><span>{post.reference}</span></div>
       </div>}
@@ -100,6 +119,7 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
         {!post.layers?.some((layer) => layer.source === "tags") && <div className="ij-tags">{post.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div>}
       </div>
       {first && <div className="ij-swipe" aria-hidden="true"><span/>SWIPE UP</div>}
+      {soundFlash && <span key={soundFlash.n} className="ij-sound-flash" role="status" aria-label={soundFlash.on ? "Music on" : "Music muted"}>{soundFlash.on ? <Volume2 size={44}/> : <VolumeX size={44}/>}</span>}
       {burst && <span key={burst.n} className="ij-burst" style={{ left: burst.x, top: burst.y }} aria-hidden="true"><Heart size={58} fill="currentColor"/></span>}
     </article>
   );

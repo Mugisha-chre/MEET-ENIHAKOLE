@@ -57,6 +57,8 @@ const postParams = z.object({
   audioDisplay: z.enum(["none", "chip", "sticker"]).optional(),
   audioChipX: z.number().min(0).max(100).nullable().optional(),
   audioChipY: z.number().min(0).max(100).nullable().optional(),
+  audioChipScale: z.number().min(0.3).max(4).nullable().optional(),
+  audioChipRotation: z.number().min(-360).max(360).nullable().optional(),
 });
 
 function isAdmin(req: Request): boolean {
@@ -90,7 +92,7 @@ function postJson(post: any, likeCount: number, likedByMe: boolean, audio: any =
     backgroundId: backgroundIds.has(post.backgroundId) ? post.backgroundId : DEFAULT_IJAMBO_BACKGROUND_ID,
     layers: post.layers || [], text: post.text, reference: post.reference || "", caption: post.caption || "", tags: post.tags || [],
     audio: audio ? { id: String(audio._id), title: audio.title, artist: audio.artist, tags: audio.tags || [], genre: audio.genre || "", moods: audio.moods || [], suggestedStart: audio.suggestedStart || 0, coverUrl: audio.coverUrl || "", audioUrl: audio.audioUrl, duration: audio.duration } : null,
-    audioId: post.audioId ? String(post.audioId) : null, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || 0, audioDisplay: post.audioDisplay || "chip", audioChipX: post.audioChipX ?? null, audioChipY: post.audioChipY ?? null,
+    audioId: post.audioId ? String(post.audioId) : null, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || 0, audioDisplay: post.audioDisplay || "chip", audioChipX: post.audioChipX ?? null, audioChipY: post.audioChipY ?? null, audioChipScale: post.audioChipScale ?? null, audioChipRotation: post.audioChipRotation ?? null,
     likes: likeCount, likedByMe, publishedAt: post.publishedAt || post.createdAt, updatedAt: post.updatedAt || post.publishedAt || post.createdAt,
   };
 }
@@ -175,7 +177,7 @@ router.post("/", createLimiter, requireRegisteredAuth, requireCreator, async (re
     const [post] = await IjamboPost.create([{
       _id: new mongoose.Types.ObjectId().toString(), creator: req.auth!.userId, creatorName: user.displayName, backgroundId, layers: input.layers,
       text: input.text, reference: input.reference, caption: input.caption, tags: input.tags,
-      audioId: audio?._id || null, audioStart: input.audioStart ?? defaultAudioStart, audioEnd: input.audioEnd ?? defaultAudioEnd, audioDisplay: input.audioDisplay || "chip", audioChipX: input.audioChipX ?? null, audioChipY: input.audioChipY ?? null,
+      audioId: audio?._id || null, audioStart: input.audioStart ?? defaultAudioStart, audioEnd: input.audioEnd ?? defaultAudioEnd, audioDisplay: input.audioDisplay || "chip", audioChipX: input.audioChipX ?? null, audioChipY: input.audioChipY ?? null, audioChipScale: input.audioChipScale ?? null, audioChipRotation: input.audioChipRotation ?? null,
     }]);
     if (!post) return res.status(500).json({ error: "The post could not be published." });
     if (audio) await IjamboAudio.updateOne({ _id: audio._id }, { $inc: { usageCount: 1 } });
@@ -223,7 +225,7 @@ router.patch("/:id", requireRegisteredAuth, requireCreator, async (req, res) => 
       const start = input.audioStart ?? post.audioStart; const end = input.audioEnd ?? post.audioEnd;
       if (end <= start || end - start < 5 || end - start > MAX_AUDIO_CLIP_SECONDS || end > audio.duration) return res.status(400).json({ error: `Choose a valid audio clip between 5 and ${MAX_AUDIO_CLIP_SECONDS} seconds.` });
     }
-    for (const field of ["backgroundId", "layers", "text", "reference", "caption", "tags", "audioStart", "audioEnd", "audioDisplay", "audioChipX", "audioChipY"] as const) {
+    for (const field of ["backgroundId", "layers", "text", "reference", "caption", "tags", "audioStart", "audioEnd", "audioDisplay", "audioChipX", "audioChipY", "audioChipScale", "audioChipRotation"] as const) {
       if (input[field] !== undefined) (post as any)[field] = input[field];
     }
     post.updatedAt = new Date();

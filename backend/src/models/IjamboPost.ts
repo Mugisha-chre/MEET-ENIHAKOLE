@@ -37,6 +37,8 @@ const ijamboPostSchema = new mongoose.Schema({
   audioDisplay: { type: String, enum: ["none", "chip", "sticker"], default: "chip" },
   audioChipX: { type: Number, min: 0, max: 100, default: null },
   audioChipY: { type: Number, min: 0, max: 100, default: null },
+  audioChipScale: { type: Number, min: 0.3, max: 4, default: null },
+  audioChipRotation: { type: Number, min: -360, max: 360, default: null },
   publishedAt: { type: Date, default: Date.now, index: true },
   updatedAt: { type: Date, default: Date.now },
 }, { timestamps: true, versionKey: false });

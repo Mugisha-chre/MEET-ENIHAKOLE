@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { AudioLines, CalendarCheck, CalendarX, Clock3, Headphones, LoaderCircle, Pause, Play, ShieldCheck, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, CalendarCheck, CalendarX, Clock3, Headphones, LoaderCircle, Pause, Play, ShieldCheck, Volume2 } from "lucide-react";
 import { io, type Socket } from "socket.io-client";
 import { api, getAuthToken, getSocketOrigin } from "./api";
 import { ProfilePhoto } from "./google";
@@ -77,37 +77,42 @@ export function AudioRecordingPlayer({ src, title }: { src: string; title: strin
   </section>;
 }
 
-// Compact in-card controls (volume · timeline · play/pause) that replace the Listen button
-// on the exact recording card the person opened. Loads and starts playing automatically.
-function RecordingCardControls({ src, title, durationHint, onPlayingChange }: { src: string; title: string; durationHint: number; onPlayingChange?: (playing: boolean) => void }) {
+// One row of the recordings list: square play button, title + date, duration. The row that is open expands with a
+// waveform scrubber underneath. Its audio element only exists while it is the open row.
+function recClock(seconds: number) {
+  const whole = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+}
+function recDay(value: string | Date | null | undefined) {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "numeric" }) : "—";
+}
+function RecordingRow({ item, active, playbackUrl, busy, onOpen }: { item: any; active: boolean; playbackUrl: string; busy: boolean; onOpen: (item: any) => void }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
-  // "audible" is true only while sound is really advancing; it stays false while the file is still loading or buffering.
-  const [audible, setAudible] = useState(false);
-  const [buffering, setBuffering] = useState(true);
+  const [buffering, setBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [durationValue, setDurationValue] = useState(0);
-  const [volume, setVolume] = useState(0.9);
-  const [volumeOpen, setVolumeOpen] = useState(false);
   const [playError, setPlayError] = useState("");
-  useEffect(() => { onPlayingChange?.(audible); }, [audible, onPlayingChange]);
-  useEffect(() => () => onPlayingChange?.(false), [onPlayingChange]);
-  const total = durationValue > 0 ? durationValue : Math.max(0, durationHint || 0);
+  const live = active && Boolean(playbackUrl);
+  const total = durationValue > 0 ? durationValue : Math.max(0, item.durationSeconds || 0);
   useEffect(() => {
+    if (!live) { setPlaying(false); setBuffering(false); setCurrentTime(0); setDurationValue(0); setPlayError(""); return; }
     const audio = audioRef.current;
     if (!audio) return;
     audio.volume = 0.9;
-    setAudible(false); setBuffering(true);
+    setBuffering(true);
     audio.play().catch(() => { setPlaying(false); setBuffering(false); setPlayError("Tap play to start listening."); });
-  }, [src]);
+  }, [live, playbackUrl]);
   async function toggle() {
+    if (!live) { onOpen(item); return; }
     const audio = audioRef.current;
     if (!audio) return;
     setPlayError("");
     if (audio.paused) {
       try { await audio.play(); }
-      catch { setPlaying(false); setAudible(false); setPlayError("Playback was blocked. Tap play again or check your device audio settings."); }
-    } else { audio.pause(); setPlaying(false); setAudible(false); }
+      catch { setPlaying(false); setPlayError("Playback was blocked. Tap play again or check your device audio settings."); }
+    } else { audio.pause(); setPlaying(false); }
   }
   function seek(value: number) {
     const audio = audioRef.current;
@@ -115,30 +120,33 @@ function RecordingCardControls({ src, title, durationHint, onPlayingChange }: { 
     audio.currentTime = value;
     setCurrentTime(value);
   }
-  function changeVolume(value: number) {
-    const next = Math.max(0, Math.min(1, value));
-    setVolume(next);
-    if (audioRef.current) audioRef.current.volume = next;
-  }
   const readDuration = (audio: HTMLAudioElement) => setDurationValue(Number.isFinite(audio.duration) ? audio.duration : 0);
-  return <div className="audio-card-controls" aria-label={`Audio controls for ${title}`}>
-    <audio ref={audioRef} src={src} preload="auto" onLoadedMetadata={(event) => readDuration(event.currentTarget)} onDurationChange={(event) => readDuration(event.currentTarget)} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPlaying={() => { setPlaying(true); setAudible(true); setBuffering(false); setPlayError(""); }} onWaiting={() => { setAudible(false); setBuffering(true); }} onStalled={() => setAudible(false)} onCanPlay={() => setBuffering(false)} onPause={() => { setPlaying(false); setAudible(false); }} onEnded={() => { setPlaying(false); setAudible(false); }} onError={() => { setPlaying(false); setAudible(false); setBuffering(false); setPlayError("This audio file could not be loaded. Try Listen again."); }}/>
-    <div className="audio-card-volume">
-      <button type="button" className="audio-card-round" onClick={() => setVolumeOpen((open) => !open)} aria-label="Volume" aria-expanded={volumeOpen}>{volume === 0 ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>
-      {volumeOpen && <div className="audio-card-volume-pop"><input aria-label="Playback volume" type="range" min={0} max={1} step={0.05} value={volume} onChange={(event) => changeVolume(Number(event.target.value))} style={{ "--audio-progress": `${volume * 100}%` } as CSSProperties}/></div>}
+  const progress = total > 0 ? Math.min(100, currentTime / total * 100) : 0;
+  const loading = busy || (live && playing && buffering);
+  return <article className={`rec-row ${live ? "rec-row-active" : ""}`}>
+    <div className="rec-row-main">
+      <button type="button" className="rec-play" onClick={() => void toggle()} disabled={busy} aria-label={loading ? "Loading recording" : live && playing ? `Pause ${item.meetingTitle}` : `Play ${item.meetingTitle}`}>{loading ? <LoaderCircle size={20} className="spin"/> : live && playing ? <Pause size={20} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
+      <div className="rec-info">
+        <b title={item.meetingTitle}>{item.meetingTitle}</b>
+        <span title={`Expires ${formatDate(item.expiresAt)} · ${formatBytes(item.fileSize)}`}>{recDay(item.startedAt)}{item.hostName ? ` · ${item.hostName}` : ""}</span>
+      </div>
+      <span className="rec-duration">{recClock(item.durationSeconds || 0)}</span>
     </div>
-    <div className="audio-card-timeline">
-      <input aria-label="Recording timeline" type="range" min={0} max={Math.max(1, total)} step={0.1} value={Math.min(currentTime, total || 0)} onChange={(event) => seek(Number(event.target.value))} style={{ "--audio-progress": `${total > 0 ? Math.min(100, currentTime / total * 100) : 0}%` } as CSSProperties}/>
-      <span>{formatAudioTime(currentTime)} / {formatAudioTime(total)}</span>
-    </div>
-    <button type="button" className="audio-card-round" onClick={() => void toggle()} aria-label={buffering && playing ? "Loading recording" : playing ? "Pause recording" : "Play recording"}>{playing && buffering && !audible ? <LoaderCircle size={18} className="spin"/> : playing ? <Pause size={18} fill="currentColor"/> : <Play size={18} fill="currentColor"/>}</button>
-    {playError && <span className="audio-card-error" role="alert">{playError}</span>}
-  </div>;
+    {live && <div className="rec-expand">
+      <audio key={playbackUrl} ref={audioRef} src={playbackUrl} preload="auto" onLoadedMetadata={(event) => readDuration(event.currentTarget)} onDurationChange={(event) => readDuration(event.currentTarget)} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPlaying={() => { setPlaying(true); setBuffering(false); setPlayError(""); }} onWaiting={() => setBuffering(true)} onCanPlay={() => setBuffering(false)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setCurrentTime(0); }} onError={() => { setPlaying(false); setBuffering(false); setPlayError("This audio file could not be loaded. Try again."); }}/>
+      <div className="rec-scrub" style={{ "--p": `${progress}%` } as CSSProperties}>
+        <div className="rec-scrub-track" aria-hidden="true"><span className="rec-scrub-wave"/><span className="rec-scrub-thumb"/></div>
+        <input className="rec-scrub-input" aria-label={`Timeline for ${item.meetingTitle}`} type="range" min={0} max={Math.max(1, total)} step={0.1} value={Math.min(currentTime, total || 0)} onChange={(event) => seek(Number(event.target.value))}/>
+        <span className="rec-scrub-time">{recClock(currentTime)}</span>
+      </div>
+      {playError && <span className="rec-error" role="alert">{playError}</span>}
+    </div>}
+  </article>;
 }
 
-// Skeleton shaped like a recording card, shown while recordings load and until a card scrolls into view.
-function AudioCardSkeleton() {
-  return <article className="management-recording-card audio-recording-card audio-card-skeleton" aria-hidden="true"><div className="audio-card-stage"><div className="audio-card-body"><span className="audio-skel audio-skel-icon"/><span className="audio-skel audio-skel-title"/><span className="audio-skel audio-skel-line audio-skel-line-short"/></div></div></article>;
+// Skeleton with the exact footprint of a recording row, shown while recordings load and until a row scrolls into view.
+function RecordingRowSkeleton() {
+  return <article className="rec-row rec-row-skeleton" aria-hidden="true"><div className="rec-row-main"><span className="rec-skel rec-skel-play"/><div className="rec-info"><span className="rec-skel rec-skel-title"/><span className="rec-skel rec-skel-line"/></div><span className="rec-skel rec-skel-dur"/></div></article>;
 }
 
 // Mounts its children only once they are about to scroll into view (lazy loading); a skeleton holds the space until then.
@@ -167,8 +175,6 @@ export function RecordingsPage() {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [playbackUrl, setPlaybackUrl] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [audioPlaying, setAudioPlaying] = useState(false);
-  const handlePlayingChange = useCallback((value: boolean) => setAudioPlaying(value), []);
 
   const load = useCallback(async () => {
     const cached = readCache<any[]>(cacheKey);
@@ -222,7 +228,7 @@ export function RecordingsPage() {
   return <div className="management-page page-enter">
     <div className="management-heading"><div><p className="section-overline">LISTEN BACK TO YOUR PRAYERS</p><h1>Recorded Prayers</h1><p>Public online prayer recordings and private recordings from prayers you hosted or attended.</p></div></div>
     {error && <div className="inline-error" role="alert">{error}</div>}
-    {loading ? <div className="management-recording-grid is-loading" aria-busy="true" aria-label="Loading audio recordings">{Array.from({ length: 8 }, (_, index) => <AudioCardSkeleton key={index}/>)}</div> : recordings.length === 0 ? <div className="management-empty recordings-empty"><span className="recordings-empty-art" aria-hidden="true"><span className="recordings-empty-ring"/><span className="recordings-empty-icon"><Headphones size={30}/></span></span><b>No completed audio recordings yet</b><span className="recordings-empty-text">Finished public online prayers and recordings from prayers you attended will appear here.</span><div className="recordings-empty-hints"><span><AudioLines size={14}/> Public prayers</span><span><ShieldCheck size={14}/> Prayers you attended</span><span><Clock3 size={14}/> Ready after the prayer ends</span></div></div> : <div className="management-recording-grid">{recordings.map((item) => <LazyMount key={item.id} fallback={<AudioCardSkeleton/>}><article className={`management-recording-card audio-recording-card ${playingId === item.id && audioPlaying ? "audio-card-playing" : ""}`}><div className="audio-card-stage"><span className="audio-card-ring audio-card-ring-1"/><span className="audio-card-ring audio-card-ring-2"/><div className="audio-card-body"><span className="audio-card-icon">{playingId === item.id && audioPlaying ? <span className="audio-card-eq" aria-hidden="true"><i/><i/><i/><i/><i/></span> : <AudioLines size={30}/>}</span><i className="audio-card-kind">{item.public ? "PUBLIC PRAYER" : "PRIVATE AUDIO"}</i><b>{item.meetingTitle}</b><span className="audio-card-host">Hosted by {item.hostName}</span><small>{formatDate(item.startedAt)} · {formatBytes(item.fileSize)}</small><small>{item.participants?.length || 0} participants · Expires {formatDate(item.expiresAt)}</small></div><div className="audio-card-actions">{playingId === item.id && playbackUrl ? <RecordingCardControls key={playbackUrl} src={playbackUrl} title={item.meetingTitle} durationHint={item.durationSeconds} onPlayingChange={handlePlayingChange}/> : <button type="button" className="audio-card-listen" onClick={() => void play(item)} disabled={busyId === item.id}>{busyId === item.id ? <><LoaderCircle size={16} className="spin"/> Opening…</> : "Listen"}</button>}</div></div></article></LazyMount>)}</div>}
+    {loading ? <div className="rec-list" aria-busy="true" aria-label="Loading audio recordings">{Array.from({ length: 8 }, (_, index) => <RecordingRowSkeleton key={index}/>)}</div> : recordings.length === 0 ? <div className="management-empty recordings-empty"><span className="recordings-empty-art" aria-hidden="true"><span className="recordings-empty-ring"/><span className="recordings-empty-icon"><Headphones size={30}/></span></span><b>No completed audio recordings yet</b><span className="recordings-empty-text">Finished public online prayers and recordings from prayers you attended will appear here.</span><div className="recordings-empty-hints"><span><AudioLines size={14}/> Public prayers</span><span><ShieldCheck size={14}/> Prayers you attended</span><span><Clock3 size={14}/> Ready after the prayer ends</span></div></div> : <div className="rec-list">{recordings.map((item) => <LazyMount key={item.id} fallback={<RecordingRowSkeleton/>}><RecordingRow item={item} active={playingId === item.id} playbackUrl={playingId === item.id ? playbackUrl : ""} busy={busyId === item.id} onOpen={(row) => void play(row)}/></LazyMount>)}</div>}
   </div>;
 }
 
