@@ -12,6 +12,7 @@ import { LEGACY_BACKGROUND_BY_THEME, resolveIjamboBackground } from "../shared/i
 
 const SAVES_KEY = "ijambo-saves";
 const MUTED_KEY = "ijambo-audio-muted";
+const DOUBLE_TAP_MS = 300;
 
 // Phone status-bar colour for each card style (the colour at the very top of that card), so the bar blends into the card and changes as you swipe.
 const BAR_COLORS: Record<string, string> = { burgundy: "#912647", cream: "#fbf7f3", sunrise: "#1c1933", midnight: "#1d1a4b", royal: "#17236b", end: "#280e1a" };
@@ -68,28 +69,36 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
   const [soundFlash, setSoundFlash] = useState<{ n: number; on: boolean } | null>(null);
   useEffect(() => () => { window.clearTimeout(tapTimer.current); window.clearTimeout(flashTimer.current); }, []);
   const sizeClass = post.text.length <= 48 ? "ij-q-xl" : post.text.length <= 80 ? "ij-q-lg" : "ij-q-md";
+  // Latest sound state / toggle kept in refs so a delayed single-tap never acts on stale values.
+  const soundRef = useRef({ soundWanted, soundBlocked, onToggleSound });
+  soundRef.current = { soundWanted, soundBlocked, onToggleSound };
   const handleTap = (event: React.MouseEvent) => {
     if ((event.target as HTMLElement).closest("button")) return;
     const now = Date.now();
-    if (now - lastTap.current < 320) {
+    const isDouble = lastTap.current > 0 && now - lastTap.current < DOUBLE_TAP_MS;
+    if (isDouble) {
       // Double tap: like. The heart appears 15px above the finger so it is never hidden by it.
-      window.clearTimeout(tapTimer.current);
+      window.clearTimeout(tapTimer.current); tapTimer.current = undefined;
+      lastTap.current = 0;
       const rect = event.currentTarget.getBoundingClientRect();
-      onLike(post.id, true); setBurst((b) => ({ n: (b?.n ?? 0) + 1, x: event.clientX - rect.left, y: event.clientY - rect.top - 15 })); lastTap.current = 0;
-    } else {
-      lastTap.current = now;
-      // Single tap (no second tap within the double-tap window): mute / unmute the music and flash the new state in the centre for 2.5s.
-      if (post.audio) {
-        window.clearTimeout(tapTimer.current);
-        tapTimer.current = window.setTimeout(() => {
-          const nowOn = soundWanted && soundBlocked ? true : !soundWanted;
-          onToggleSound();
-          setSoundFlash((f) => ({ n: (f?.n ?? 0) + 1, on: nowOn }));
-          window.clearTimeout(flashTimer.current);
-          flashTimer.current = window.setTimeout(() => setSoundFlash(null), 2500);
-        }, 300);
-      }
+      onLike(post.id, true); setBurst((b) => ({ n: (b?.n ?? 0) + 1, x: event.clientX - rect.left, y: event.clientY - rect.top - 15 }));
+      return;
     }
+    lastTap.current = now;
+    // Single tap: only fires once the double-tap window has fully passed, then the tap history is cleared
+    // so taps made at different moments are never mistaken for a double tap.
+    window.clearTimeout(tapTimer.current);
+    tapTimer.current = window.setTimeout(() => {
+      tapTimer.current = undefined;
+      lastTap.current = 0;
+      if (!post.audio) return;
+      const { soundWanted: wanted, soundBlocked: blocked, onToggleSound: toggle } = soundRef.current;
+      const nowOn = wanted && blocked ? true : !wanted;
+      toggle();
+      setSoundFlash((f) => ({ n: (f?.n ?? 0) + 1, on: nowOn }));
+      window.clearTimeout(flashTimer.current);
+      flashTimer.current = window.setTimeout(() => setSoundFlash(null), 2500);
+    }, DOUBLE_TAP_MS + 20);
   };
   const backgroundId = post.backgroundId || LEGACY_BACKGROUND_BY_THEME[post.theme] || "legacy-01";
   const background = resolveIjamboBackground(backgroundId);
@@ -108,7 +117,7 @@ const PostCard = memo(function PostCard({ post, index, near, liked, saved, first
         <p className={`ij-quote ${sizeClass}`}>{post.text}</p>
         <div className="ij-ref"><span>{post.reference}</span></div>
       </div>}
-      {post.audio && <div className="ij-music-row">{post.audioDisplay !== "none" && <div className={`ij-published-music ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`}><span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}<button type="button" className={`ij-speaker ${!soundWanted || soundBlocked ? "is-muted" : ""}`} onClick={(event) => { event.stopPropagation(); onToggleSound(); }} aria-pressed={soundWanted && !soundBlocked} aria-label={soundBlocked ? "Tap to start Ijambo music" : soundWanted ? "Mute Ijambo music" : "Unmute Ijambo music"} title={soundBlocked ? "Tap to enable music" : soundWanted ? "Mute music" : "Unmute music"}>{!soundWanted || soundBlocked ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button></div>}
+      {post.audio && <div className="ij-music-row">{post.audioDisplay !== "none" && <div className={`ij-published-music ${post.audioDisplay === "sticker" ? "is-sticker" : ""}`}>{post.audioDisplay === "sticker" && post.audio.coverUrl ? <img className="ij-chip-cover" src={post.audio.coverUrl} alt="" loading="lazy" decoding="async" draggable={false}/> : null}<span className="ij-published-eq"><i/><i/><i/></span><span><b>{post.audio.title}</b>{post.audioDisplay === "sticker" && post.audio.artist ? <small>{post.audio.artist}</small> : null}</span></div>}<button type="button" className={`ij-speaker ${!soundWanted || soundBlocked ? "is-muted" : ""}`} onClick={(event) => { event.stopPropagation(); onToggleSound(); }} aria-pressed={soundWanted && !soundBlocked} aria-label={soundBlocked ? "Tap to start Ijambo music" : soundWanted ? "Mute Ijambo music" : "Unmute Ijambo music"} title={soundBlocked ? "Tap to enable music" : soundWanted ? "Mute music" : "Unmute music"}>{!soundWanted || soundBlocked ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button></div>}
       {manageable && <div className="ij-owner-tools"><button type="button" onClick={(event) => { event.stopPropagation(); onEdit(post); }} aria-label="Edit this post" title="Edit"><Pencil size={17}/></button><button type="button" onClick={(event) => { event.stopPropagation(); onDelete(post); }} aria-label="Delete this post" title="Delete"><Trash2 size={17}/></button></div>}
       <div className="ij-rail">
         <button type="button" className={`ij-action ${liked ? "ij-action-on ij-action-like" : ""}`} onClick={() => onLike(post.id)} aria-pressed={liked} aria-label={liked ? "Remove like" : "Like"}><i><Heart size={24} fill={liked ? "currentColor" : "none"}/></i><b>{compact(post.likes || 0)}</b></button>

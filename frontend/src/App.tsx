@@ -6243,38 +6243,47 @@ function AuthModal({ onClose, onAuthenticated, currentName }: { onClose: () => v
 }
 
 const DURATION_OPTIONS = [{ value: "15", label: "15 minutes" }, { value: "30", label: "30 minutes" }, { value: "45", label: "45 minutes" }, { value: "60", label: "1 hour" }, { value: "90", label: "1.5 hours" }, { value: "120", label: "2 hours" }, { value: "180", label: "3 hours" }, { value: "240", label: "4 hours" }];
-// Decides whether a dropdown opens below or above its button, based on the room left inside the modal body / screen.
-function usePopoverDirection(open: boolean, wrapRef: RefObject<HTMLElement | null>, popRef: RefObject<HTMLElement | null>) {
-  const [up, setUp] = useState(false);
+// Floating placement: the dropdown is portalled to <body> and positioned against the viewport, so the modal header,
+// footer and scroll area can never clip it. It opens below or above the trigger (wherever there is more room) and scrolls inside itself if needed.
+function useFloatingPopover(open: boolean, wrapRef: RefObject<HTMLElement | null>, popRef: RefObject<HTMLElement | null>, align: "left" | "right" = "left", matchWidth = false): React.CSSProperties {
+  const [style, setStyle] = useState<React.CSSProperties>({ position: "fixed", visibility: "hidden", top: 0, left: 0 });
   useLayoutEffect(() => {
-    if (!open) { setUp(false); return; }
+    if (!open) { setStyle({ position: "fixed", visibility: "hidden", top: 0, left: 0 }); return; }
     const place = () => {
       const wrap = wrapRef.current; const pop = popRef.current;
       if (!wrap || !pop) return;
       const trigger = wrap.getBoundingClientRect();
-      const box = wrap.closest<HTMLElement>(".modal-scroll-body")?.getBoundingClientRect();
-      const limitTop = Math.max(0, box?.top ?? 0);
-      const limitBottom = Math.min(window.innerHeight, box?.bottom ?? window.innerHeight);
-      const need = pop.offsetHeight + 14;
-      const below = limitBottom - trigger.bottom;
-      const above = trigger.top - limitTop;
-      const goUp = below < need && above > below;
-      setUp(goUp);
-      if (below < need && above < need) requestAnimationFrame(() => pop.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+      const vv = window.visualViewport;
+      const vw = vv?.width ?? window.innerWidth; const vh = vv?.height ?? window.innerHeight;
+      const offsetTop = vv?.offsetTop ?? 0; const offsetLeft = vv?.offsetLeft ?? 0;
+      const margin = 10; const gap = 7;
+      const width = matchWidth ? Math.max(170, trigger.width) : Math.min(pop.offsetWidth || 240, vw - margin * 2);
+      const natural = pop.scrollHeight;
+      const below = offsetTop + vh - trigger.bottom - gap - margin;
+      const above = trigger.top - offsetTop - gap - margin;
+      const goUp = natural > below && above > below;
+      const maxHeight = Math.max(120, goUp ? above : below);
+      const height = Math.min(natural, maxHeight);
+      let left = align === "right" ? trigger.right - width : trigger.left;
+      left = Math.max(offsetLeft + margin, Math.min(left, offsetLeft + vw - width - margin));
+      const top = goUp ? trigger.top - gap - height : trigger.bottom + gap;
+      setStyle({ position: "fixed", visibility: "visible", top, left, right: "auto", bottom: "auto", width: matchWidth ? width : undefined, maxHeight, overflowY: "auto", overscrollBehavior: "contain" });
     };
     place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open, wrapRef, popRef]);
-  return up;
+    const raf = requestAnimationFrame(place);
+    window.addEventListener("resize", place); window.addEventListener("scroll", place, true);
+    window.visualViewport?.addEventListener("resize", place);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); window.visualViewport?.removeEventListener("resize", place); };
+  }, [open, wrapRef, popRef, align, matchWidth]);
+  return style;
 }
 function DurationPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const up = usePopoverDirection(open, wrapRef, popRef);
+  const floating = useFloatingPopover(open, wrapRef, popRef, "left", true);
   const selected = DURATION_OPTIONS.find((item) => item.value === value) || DURATION_OPTIONS[3];
-  return <div className="custom-picker-wrap" ref={wrapRef}><button type="button" className="custom-picker-trigger" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)}><Clock3 size={16}/><span>{selected.label}</span><ChevronRight size={15} className={open ? "picker-chevron-open" : "picker-chevron"}/></button>{open && <><button type="button" className="picker-dismiss" aria-label="Close duration options" onClick={() => setOpen(false)}/><div ref={popRef} className={`custom-picker-menu duration-picker-menu ${up ? "popover-up" : ""}`} role="listbox" aria-label="Meeting duration">{DURATION_OPTIONS.map((option) => <button type="button" key={option.value} role="option" aria-selected={value === option.value} className={value === option.value ? "custom-picker-option picker-option-active" : "custom-picker-option"} onClick={() => { onChange(option.value); setOpen(false); }}>{option.label}{value === option.value && <Check size={15}/>}</button>)}</div></>}</div>;
+  return <div className="custom-picker-wrap" ref={wrapRef}><button type="button" className="custom-picker-trigger" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)}><Clock3 size={16}/><span>{selected.label}</span><ChevronRight size={15} className={open ? "picker-chevron-open" : "picker-chevron"}/></button>{open && createPortal(<><button type="button" className="picker-dismiss" aria-label="Close duration options" onClick={() => setOpen(false)}/><div ref={popRef} style={floating} className="custom-picker-menu duration-picker-menu" role="listbox" aria-label="Meeting duration">{DURATION_OPTIONS.map((option) => <button type="button" key={option.value} role="option" aria-selected={value === option.value} className={value === option.value ? "custom-picker-option picker-option-active" : "custom-picker-option"} onClick={() => { onChange(option.value); setOpen(false); }}>{option.label}{value === option.value && <Check size={15}/>}</button>)}</div></>, document.body)}</div>;
 }
 function TimePicker({ value, datePart, onChange, allowPast = false }: { value: string; datePart: string; onChange: (value: string) => void; allowPast?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -6282,7 +6291,7 @@ function TimePicker({ value, datePart, onChange, allowPast = false }: { value: s
   const minuteRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const up = usePopoverDirection(open, wrapRef, popRef);
+  const floating = useFloatingPopover(open, wrapRef, popRef, "right");
   const [h24, minute] = (value || "12:00").split(":").map((part) => Number(part) || 0);
   const period = h24 >= 12 ? "PM" : "AM";
   const hour12 = h24 % 12 === 0 ? 12 : h24 % 12;
@@ -6300,7 +6309,7 @@ function TimePicker({ value, datePart, onChange, allowPast = false }: { value: s
     });
   }, [open]);
   const label = new Date(`2000-01-01T${pad(h24)}:${pad(minute)}:00`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return <div className="custom-picker-wrap time-picker-wrap" ref={wrapRef}><button type="button" className="custom-picker-trigger" aria-haspopup="dialog" aria-expanded={open} aria-label="Meeting time" onClick={() => setOpen((current) => !current)}><Clock3 size={16}/><span>{label}</span><ChevronRight size={15} className={open ? "picker-chevron-open" : "picker-chevron"}/></button>{open && <><button type="button" className="picker-dismiss" aria-label="Close time picker" onClick={() => setOpen(false)}/><div ref={popRef} className={`custom-calendar-popover time-popover ${up ? "popover-up" : ""}`} role="dialog" aria-label="Choose time"><div className="time-columns"><div className="time-column" ref={hourRef} role="listbox" aria-label="Hour">{Array.from({ length: 12 }, (_, index) => index + 1).map((h) => <button type="button" key={h} role="option" aria-selected={h === hour12} disabled={isPast(to24(h, period), 59)} className={h === hour12 ? "time-option time-option-active" : "time-option"} onClick={() => emit(to24(h, period), minute)}>{pad(h)}</button>)}</div><div className="time-column" ref={minuteRef} role="listbox" aria-label="Minute">{Array.from({ length: 60 }, (_, index) => index).map((m) => <button type="button" key={m} role="option" aria-selected={m === minute} disabled={isPast(h24, m)} className={m === minute ? "time-option time-option-active" : "time-option"} onClick={() => emit(h24, m)}>{pad(m)}</button>)}</div><div className="time-column time-column-period" role="listbox" aria-label="AM or PM">{["AM", "PM"].map((p) => <button type="button" key={p} role="option" aria-selected={p === period} disabled={isPast(to24(hour12, p), 59)} className={p === period ? "time-option time-option-active" : "time-option"} onClick={() => emit(to24(hour12, p), minute)}>{p}</button>)}</div></div><button type="button" className="button button-primary time-done" onClick={() => setOpen(false)}>Done</button></div></>}</div>;
+  return <div className="custom-picker-wrap time-picker-wrap" ref={wrapRef}><button type="button" className="custom-picker-trigger" aria-haspopup="dialog" aria-expanded={open} aria-label="Meeting time" onClick={() => setOpen((current) => !current)}><Clock3 size={16}/><span>{label}</span><ChevronRight size={15} className={open ? "picker-chevron-open" : "picker-chevron"}/></button>{open && createPortal(<><button type="button" className="picker-dismiss" aria-label="Close time picker" onClick={() => setOpen(false)}/><div ref={popRef} style={floating} className="custom-calendar-popover time-popover" role="dialog" aria-label="Choose time"><div className="time-columns"><div className="time-column" ref={hourRef} role="listbox" aria-label="Hour">{Array.from({ length: 12 }, (_, index) => index + 1).map((h) => <button type="button" key={h} role="option" aria-selected={h === hour12} disabled={isPast(to24(h, period), 59)} className={h === hour12 ? "time-option time-option-active" : "time-option"} onClick={() => emit(to24(h, period), minute)}>{pad(h)}</button>)}</div><div className="time-column" ref={minuteRef} role="listbox" aria-label="Minute">{Array.from({ length: 60 }, (_, index) => index).map((m) => <button type="button" key={m} role="option" aria-selected={m === minute} disabled={isPast(h24, m)} className={m === minute ? "time-option time-option-active" : "time-option"} onClick={() => emit(h24, m)}>{pad(m)}</button>)}</div><div className="time-column time-column-period" role="listbox" aria-label="AM or PM">{["AM", "PM"].map((p) => <button type="button" key={p} role="option" aria-selected={p === period} disabled={isPast(to24(hour12, p), 59)} className={p === period ? "time-option time-option-active" : "time-option"} onClick={() => emit(to24(hour12, p), minute)}>{p}</button>)}</div></div><button type="button" className="button button-primary time-done" onClick={() => setOpen(false)}>Done</button></div></>, document.body)}</div>;
 }
 function CustomDateTimePicker({ value, onChange, allowPast = false }: { value: string; onChange: (value: string) => void; allowPast?: boolean }) {
   const datePart = value.slice(0, 10);
@@ -6309,14 +6318,14 @@ function CustomDateTimePicker({ value, onChange, allowPast = false }: { value: s
   const [calendarOpen, setCalendarOpen] = useState(false);
   const calendarWrapRef = useRef<HTMLDivElement>(null);
   const calendarPopRef = useRef<HTMLDivElement>(null);
-  const calendarUp = usePopoverDirection(calendarOpen, calendarWrapRef, calendarPopRef);
+  const calendarFloating = useFloatingPopover(calendarOpen, calendarWrapRef, calendarPopRef, "left");
   const [shownMonth, setShownMonth] = useState(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
   useEffect(() => { setShownMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1)); }, [datePart]);
   const firstDay = new Date(shownMonth.getFullYear(), shownMonth.getMonth(), 1).getDay();
   const dayCount = new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 0).getDate();
   const today = localDateTimeValue(new Date()).slice(0, 10);
   const updateDate = (date: string) => onChange(`${date}T${timePart}`);
-  return <div className="custom-datetime"><div className="custom-datetime-row"><div className="custom-picker-wrap date-picker-wrap" ref={calendarWrapRef}><button type="button" className="custom-picker-trigger" onClick={() => setCalendarOpen((current) => !current)} aria-expanded={calendarOpen}><CalendarDays size={16}/><span>{selectedDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span><ChevronRight size={15} className={calendarOpen ? "picker-chevron-open" : "picker-chevron"}/></button>{calendarOpen && <><button type="button" className="picker-dismiss" aria-label="Close calendar" onClick={() => setCalendarOpen(false)}/><div ref={calendarPopRef} className={`custom-calendar-popover ${calendarUp ? "popover-up" : ""}`}><div className="calendar-month-row"><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() - 1, 1))} aria-label="Previous month"><ChevronLeft size={16}/></button><b>{shownMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</b><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 1))} aria-label="Next month"><ChevronRight size={16}/></button></div><div className="calendar-weekdays">{["S", "M", "T", "W", "T", "F", "S"].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="calendar-days">{Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`}/>)}{Array.from({ length: dayCount }, (_, index) => { const day = index + 1; const date = `${shownMonth.getFullYear()}-${String(shownMonth.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`; const isPast = !allowPast && date < today; return <button type="button" key={date} disabled={isPast} className={`${date === datePart ? "calendar-day-active" : ""} ${date === today ? "calendar-day-today" : ""}`} onClick={() => { updateDate(date); setCalendarOpen(false); }}>{day}</button>; })}</div></div></>}</div><TimePicker allowPast={allowPast} value={timePart} datePart={datePart} onChange={(time) => onChange(`${datePart}T${time}`)} /></div><input className="visually-hidden-date-value" type="datetime-local" value={value} onChange={(event) => onChange(event.target.value)} min={localDateTimeValue(new Date(Date.now() - 60_000))} tabIndex={-1} aria-hidden="true"/></div>;
+  return <div className="custom-datetime"><div className="custom-datetime-row"><div className="custom-picker-wrap date-picker-wrap" ref={calendarWrapRef}><button type="button" className="custom-picker-trigger" onClick={() => setCalendarOpen((current) => !current)} aria-expanded={calendarOpen}><CalendarDays size={16}/><span>{selectedDate.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span><ChevronRight size={15} className={calendarOpen ? "picker-chevron-open" : "picker-chevron"}/></button>{calendarOpen && createPortal(<><button type="button" className="picker-dismiss" aria-label="Close calendar" onClick={() => setCalendarOpen(false)}/><div ref={calendarPopRef} style={calendarFloating} className="custom-calendar-popover"><div className="calendar-month-row"><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() - 1, 1))} aria-label="Previous month"><ChevronLeft size={16}/></button><b>{shownMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</b><button type="button" className="room-icon-button" onClick={() => setShownMonth(new Date(shownMonth.getFullYear(), shownMonth.getMonth() + 1, 1))} aria-label="Next month"><ChevronRight size={16}/></button></div><div className="calendar-weekdays">{["S", "M", "T", "W", "T", "F", "S"].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div><div className="calendar-days">{Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`}/>)}{Array.from({ length: dayCount }, (_, index) => { const day = index + 1; const date = `${shownMonth.getFullYear()}-${String(shownMonth.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`; const isPast = !allowPast && date < today; return <button type="button" key={date} disabled={isPast} className={`${date === datePart ? "calendar-day-active" : ""} ${date === today ? "calendar-day-today" : ""}`} onClick={() => { updateDate(date); setCalendarOpen(false); }}>{day}</button>; })}</div></div></>, document.body)}</div><TimePicker allowPast={allowPast} value={timePart} datePart={datePart} onChange={(time) => onChange(`${datePart}T${time}`)} /></div><input className="visually-hidden-date-value" type="datetime-local" value={value} onChange={(event) => onChange(event.target.value)} min={localDateTimeValue(new Date(Date.now() - 60_000))} tabIndex={-1} aria-hidden="true"/></div>;
 }
 
 function ScheduleModal({ onClose, onCreated, editing, onSaved }: { onClose: () => void; onCreated: (meeting: Meeting, shareUrl: string) => void; editing?: Meeting; onSaved?: (meeting: Meeting) => void }) {
