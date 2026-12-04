@@ -6276,7 +6276,7 @@ html.ij-overlay-open .mobile-pill-nav, html.ij-overlay-open .mobile-bottom-nav, 
 
 /* Ijambo feed (phones): smaller mute / unmute button, sitting 65px from the bottom. */
 @media (max-width: 720px) {
-  .ij-page .ij-music-row { bottom: 65px; min-height: 30px; }
+  .ij-page .ij-music-row { bottom: var(--ij-row-b); min-height: 30px; }
   .ij-page .ij-speaker { width: 30px; height: 30px; }
   .ij-page .ij-speaker svg { width: 15px; height: 15px; }
 }
@@ -6308,3 +6308,62 @@ html.ij-overlay-open .mobile-pill-nav, html.ij-overlay-open .mobile-bottom-nav, 
 /* Installed app: the corner button becomes the sidebar toggle (phones only). */
 .pwa-install.pwa-install-sidebar { display: none; }
 @media (max-width: 720px) { .pwa-install.pwa-install-sidebar { display: flex; } }
+
+/* Music on/off flash: smaller, and up near the top so it never covers the verse. */
+.ij-page .ij-sound-flash { top: calc(104px + env(safe-area-inset-top, 0px)); width: 52px; height: 52px; margin: 0 0 0 -26px; }
+.ij-page .ij-sound-flash svg { width: 26px; height: 26px; }
+/* No profile circle while the post creator is open (it used to sit on top of Publish). */
+@media (max-width: 720px) {
+  html.ijambo-studio-open .main-shell .topbar .profile-menu { display: none !important; }
+}
+
+/* ===== Ijambo creator update: static music chip, rotation snap guides, higher delete button ===== */
+.ij-studio-immersive .ij-studio-music-chip.is-static { position: absolute; left: 5%; right: auto; top: auto; bottom: 7%; max-width: 80%; min-height: 0; gap: .7em; padding: .65em 1em; line-height: 1.25; font-size: clamp(7px, 2.9cqw, 13px); transform: none; cursor: pointer; touch-action: manipulation; }
+.ij-studio-immersive .ij-studio-music-chip.is-static:active { cursor: pointer; }
+.ij-studio-immersive .ij-studio-music-chip.is-static > span:not(.ij-mini-eq) { font-size: 1em; }
+.ij-studio-immersive .ij-studio-music-chip.is-static small { font-size: .85em; }
+.ij-studio-immersive .ij-studio-music-chip.is-static .ij-mini-eq { height: 1.5em; gap: .2em; }
+.ij-studio-immersive .ij-studio-music-chip.is-static .ij-mini-eq i { width: .22em; height: 1.4em; }
+.ij-studio-immersive .ij-layer-delete { top: -50px; }
+.ij-rotate-guide { position: absolute; z-index: 7; width: 170%; height: 0; border-top: 1px dashed rgba(190, 67, 103, .95); pointer-events: none; }
+.ij-rotate-badge { position: absolute; z-index: 9; top: 10px; left: 50%; padding: 4px 11px; border-radius: 999px; color: #fff; background: rgba(15, 10, 13, .72); font: 800 11px Manrope, sans-serif; letter-spacing: .02em; transform: translateX(-50%); pointer-events: none; }
+.ij-rotate-badge.is-snapped { background: #a3294f; }
+
+/* ===== Music trimmer (matches the reference design; dark + light) ===== */
+.ij-audio-trim.ij-trim-v2 { justify-content: flex-start; gap: 12px; padding-bottom: 4px; }
+.ij-trim-v2 .ij-trim-stage { position: relative; display: grid; flex: 1 1 auto; min-height: 0; place-items: center; }
+.ij-trim-v2 .ij-trim-preview-canvas { width: auto; height: 100%; max-height: 100%; max-width: 100%; aspect-ratio: 9 / 16; border-radius: 16px; }
+.ij-trim-v2 .ij-trim-dim { position: absolute; inset: 0; z-index: 7; background: linear-gradient(rgba(0,0,0,.22), rgba(0,0,0,.16) 45%, rgba(0,0,0,.5)); pointer-events: none; }
+.ij-trim-v2 .ij-trim-mode-label { position: absolute; z-index: 9; left: 50%; top: 45%; max-width: 90%; color: #fff; font: 800 clamp(15px, 6.2cqw, 24px) Manrope, sans-serif; text-shadow: 0 2px 14px rgba(0,0,0,.55); white-space: nowrap; transform: translate(-50%, -50%); pointer-events: none; animation: ij-trim-label 2.6s ease forwards; }
+@keyframes ij-trim-label { 0%, 68% { opacity: 1; } 100% { opacity: 0; } }
+.ij-trim-v2 .ij-trim-modes { position: absolute; z-index: 9; left: 0; right: 0; bottom: 96px; display: flex; justify-content: center; gap: 10px; }
+.ij-trim-v2 .ij-trim-modes button { display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%; color: #fff; background: rgba(28,28,30,.66); backdrop-filter: blur(8px); cursor: pointer; transition: background .15s ease, color .15s ease; }
+.ij-trim-v2 .ij-trim-modes button.is-active { color: #111; background: rgba(236,236,238,.95); }
+.ij-trim-v2 .ij-trim-transport { position: absolute; z-index: 9; left: 12px; right: 12px; bottom: 8px; display: flex; align-items: center; gap: 12px; color: #fff; }
+.ij-trim-v2 .ij-trim-play-btn { display: grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; color: #fff; background: transparent; cursor: pointer; }
+.ij-trim-v2 .ij-trim-bar { position: relative; flex: 1 1 auto; height: 3px; border-radius: 3px; background: rgba(255,255,255,.42); }
+.ij-trim-v2 .ij-trim-bar-fill { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: #22c55e; }
+.ij-trim-v2 .ij-trim-dot { position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.18); transform: translate(-50%, -50%); }
+.ij-trim-v2 .ij-trim-time { flex: 0 0 auto; min-width: 36px; font: 800 13px Manrope, sans-serif; font-variant-numeric: tabular-nums; text-align: right; text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+
+.ij-trim-v2 .ij-trim-duration { position: relative; display: flex; flex: 0 0 auto; justify-content: center; }
+.ij-trim-v2 .ij-trim-duration-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 18px; border: 0; border-radius: 999px; color: #fff; background: #1d2126; font: 800 14px Manrope, sans-serif; cursor: pointer; }
+.ij-trim-v2 .ij-trim-duration-menu { position: absolute; z-index: 30; bottom: calc(100% + 8px); left: 50%; width: 136px; max-height: min(252px, 40dvh); padding: 6px; overflow-y: auto; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; background: #1b1f24; box-shadow: 0 16px 42px rgba(0,0,0,.5); overscroll-behavior: contain; scroll-snap-type: y proximity; scrollbar-width: none; transform: translateX(-50%); }
+.ij-trim-v2 .ij-trim-duration-menu::-webkit-scrollbar { display: none; }
+.ij-trim-v2 .ij-trim-duration-menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 40px; padding: 0 14px; border: 0; border-radius: 11px; color: #cfc8cd; background: transparent; font: 700 14px Manrope, sans-serif; scroll-snap-align: center; cursor: pointer; }
+.ij-trim-v2 .ij-trim-duration-menu button.is-selected { color: #fff; background: rgba(34,197,94,.24); }
+
+.ij-trim-v2 .ij-wave-strip { --ij-wave-on: #ffffff; --ij-wave-off: rgba(255,255,255,.34); position: relative; flex: 0 0 84px; width: 100%; overflow: hidden; border-radius: 12px; touch-action: none; cursor: ew-resize; user-select: none; -webkit-user-select: none; }
+.ij-trim-v2 .ij-wave-strip canvas { position: absolute; z-index: 2; top: 0; left: 0; max-width: none; pointer-events: none; }
+.ij-trim-v2 .ij-wave-frame { position: absolute; z-index: 1; top: 2px; bottom: 2px; left: 50%; box-sizing: border-box; overflow: hidden; border: 3px solid #fff; border-radius: 12px; pointer-events: none; transform: translateX(-50%); }
+.ij-trim-v2 .ij-wave-frame i { position: absolute; top: 0; bottom: 0; left: 0; background: #22c55e; }
+
+:root[data-theme="light"] .ij-trim-v2 .ij-trim-duration-btn { color: #35212a; background: #f1e6e3; }
+:root[data-theme="light"] .ij-trim-v2 .ij-trim-duration-menu { border-color: rgba(91,42,57,.14); background: #fffdfa; box-shadow: 0 16px 42px rgba(65,27,41,.22); }
+:root[data-theme="light"] .ij-trim-v2 .ij-trim-duration-menu button { color: #6f5a62; }
+:root[data-theme="light"] .ij-trim-v2 .ij-trim-duration-menu button.is-selected { color: #1d5a37; background: rgba(34,197,94,.2); }
+:root[data-theme="light"] .ij-trim-v2 .ij-wave-strip { --ij-wave-on: #2b1d22; --ij-wave-off: rgba(43,29,34,.3); }
+:root[data-theme="light"] .ij-trim-v2 .ij-wave-frame { border-color: #8f2141; }
+:root[data-theme="light"] .ij-trim-v2 .ij-wave-frame i { background: rgba(34,197,94,.5); }
+:root[data-theme="light"] .ij-trim-v2 .ij-trim-dim { background: linear-gradient(rgba(0,0,0,.1), rgba(0,0,0,.06) 45%, rgba(0,0,0,.4)); }
+@media (prefers-reduced-motion: reduce) { .ij-trim-v2 .ij-trim-mode-label { animation: none; opacity: 1; } }

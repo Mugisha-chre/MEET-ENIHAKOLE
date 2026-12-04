@@ -8,3 +8,14 @@ export function askConfirm(message: string, options: ConfirmOptions = {}): Promi
     window.dispatchEvent(new CustomEvent<DialogRequest>("meet-confirm", { detail: { ...options, message, resolve } }));
   });
 }
+
+/** Resolves after the browser's next history pop (or after `timeoutMs` if none happens), so code can wait for a dialog's own history entry to be removed. */
+export function waitForHistoryPop(timeoutMs = 400): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof window === "undefined") { resolve(); return; }
+    let settled = false;
+    const finish = () => { if (settled) return; settled = true; window.removeEventListener("popstate", finish); window.clearTimeout(timer); resolve(); };
+    const timer = window.setTimeout(finish, timeoutMs);
+    window.addEventListener("popstate", finish);
+  });
+}

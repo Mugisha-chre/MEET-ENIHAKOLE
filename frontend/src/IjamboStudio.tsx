@@ -5,12 +5,18 @@ import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
 import { IJAMBO_BACKGROUNDS, type IjamboBackgroundCategory, resolveIjamboBackground } from "../shared/ijamboBackgrounds";
 import type { IjamboPost } from "./ijamboPosts";
 import { ijamboAudioEngine } from "./ijamboAudioEngine";
-import { askConfirm } from "./dialogs";
+import { askConfirm, waitForHistoryPop } from "./dialogs";
+import { readCache } from "./cache";
 import type { IjamboAudioTrack as AudioTrack, IjamboEditorDraft as EditorDraft, IjamboLayer as Layer } from "./ijamboStudioTypes";
 
 const IjamboAudioPicker = lazy(() => import("./IjamboAudioPicker"));
 const IjamboAudioTrimmer = lazy(() => import("./IjamboAudioTrimmer"));
 const DRAFT_KEY = "ijambo-studio-draft-v1";
+// Drafts belong to one account: the key carries the signed-in user id, so nobody can ever continue another person's draft.
+// Without a known user nothing is saved or restored. The old shared (un-keyed) draft is discarded because its owner is unknown.
+function draftKey(): string | null {
+  try { const id = readCache<{ id?: string }>("user")?.value?.id; return id ? `${DRAFT_KEY}:${id}` : null; } catch { return null; }
+}
 let audioInitialLibraryCache: Awaited<ReturnType<typeof api.ijamboAudioLibrary>> | null = null;
 const categories: IjamboBackgroundCategory[] = ["Existing", "Burgundy & Gold", "Dark & Elegant", "Soft Light", "Sunrise & Sunset", "Nature & Olive", "Ocean & Sky", "Pastel", "Bold & Vibrant", "Minimal", "Texture/Pattern"];
 const backgroundThemeClass = (item: ReturnType<typeof resolveIjamboBackground>) => item.isLegacy
@@ -28,9 +34,18 @@ function draftFromPost(post: IjamboPost): EditorDraft {
   addDetail("caption", post.caption || "", 84, background.textTone === "light" ? "#ffffff" : "#35212a", 2.8);
   addDetail("tags", post.tags?.length ? post.tags.map((tag) => `#${tag}`).join("  ") : "", 90, "#ddbd83", 2.5);
   const audio = post.audio ? { ...post.audio, tags: post.audio.tags || [], coverUrl: post.audio.coverUrl || "" } : null;
-  return { backgroundId: post.backgroundId || "legacy-01", layers, text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip", audioChipX: post.audioChipX ?? null, audioChipY: post.audioChipY ?? null, audioChipScale: post.audioChipScale ?? null, audioChipRotation: post.audioChipRotation ?? null };
+  return { backgroundId: post.backgroundId || "legacy-01", layers, text: post.text || "", reference: post.reference || "", caption: post.caption || "", tags: post.tags || [], audio, audioStart: post.audioStart || 0, audioEnd: post.audioEnd || (audio ? Math.min(audio.duration, 15) : 15), audioDisplay: post.audioDisplay || "chip", audioChipX: null, audioChipY: null, audioChipScale: null, audioChipRotation: null };
 }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
+const ROTATION_SNAP_STEP = 45;
+const ROTATION_SNAP_RANGE = 4.5;
+/** Wraps any angle to -180..180 and magnetically snaps it to the nearest 45° step when it is within a few degrees of it. */
+function snapRotation(raw: number): { value: number; snapped: boolean } {
+  const wrapped = ((((raw % 360) + 540) % 360) - 180);
+  const nearest = Math.round(wrapped / ROTATION_SNAP_STEP) * ROTATION_SNAP_STEP;
+  if (Math.abs(wrapped - nearest) <= ROTATION_SNAP_RANGE) return { value: nearest === -180 ? 180 : nearest, snapped: true };
+  return { value: Math.round(wrapped * 10) / 10, snapped: false };
+}
 
 function colorHue(hex: string): number {
   const value = /^#([\da-f]{6})$/i.exec(hex)?.[1];
@@ -49,7 +64,9 @@ function hueToHex(hue: number): string {
 
 function readDraft(): EditorDraft {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null") as Partial<EditorDraft> | null;
+    try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+    const key = draftKey();
+    const parsed = (key ? JSON.parse(localStorage.getItem(key) || "null") : null) as Partial<EditorDraft> | null;
     if (parsed && Array.isArray(parsed.layers) && typeof parsed.backgroundId === "string") {
       const draft = { ...defaultDraft(), ...parsed } as EditorDraft;
       const background = resolveIjamboBackground(draft.backgroundId);
@@ -74,6 +91,9 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
   const [draft, setDraft] = useState<EditorDraft>(() => initialPost ? draftFromPost(initialPost) : readDraft());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [centerGuides, setCenterGuides] = useState({ vertical: false, horizontal: false });
+  // While a layer is being rotated: its angle (snaps to every 45°, so 0/45/90/135/180 click into place) and whether it is currently snapped.
+  const [rotationHint, setRotationHint] = useState<{ id: string; angle: number; snapped: boolean } | null>(null);
+  const rotationSnapRef = useRef<number | null>(null);
   const [step] = useState<"edit" | "preview">("edit");
   const [showBackgrounds, setShowBackgrounds] = useState(false);
   const [toolSheet, setToolSheet] = useState<"shapes" | "textStyle" | null>(null);
@@ -138,7 +158,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
   const redo = () => { const next = futureRef.current.pop(); if (!next) return; historyRef.current = [...historyRef.current, clone(draft)]; setDraft(next); setHistoryVersion((value) => value + 1); };
 
   useEffect(() => { if (!selectedId && draft.layers[0]) setSelectedId(draft.layers[0].id); }, [draft.layers, selectedId]);
-  useEffect(() => { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* Draft storage can be unavailable in private mode. */ } }, [draft]);
+  useEffect(() => { if (initialPost) return; const key = draftKey(); if (!key) return; try { localStorage.setItem(key, JSON.stringify(draft)); } catch { /* Draft storage can be unavailable in private mode. */ } }, [draft, initialPost]);
   useEffect(() => { return () => { if (moveFrame.current !== null) cancelAnimationFrame(moveFrame.current); ijamboAudioEngine.stop(true); }; }, []);
   useEffect(() => ijamboAudioEngine.subscribe((status) => { setAudioPlayhead(status.currentTime); setLooping(status.playing); }), []);
   useEffect(() => {
@@ -256,7 +276,6 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer already released */ }
     if (pointers.current.size < 2) return;
-    if (chipDrag.current) { startChipPinch(); return; }
     if (dragRef.current) { beginPinch(); return; }
     if (!selectedLayer) return;
     const pair = [...pointers.current.values()].slice(0, 2); const dx = pair[1]!.x - pair[0]!.x; const dy = pair[1]!.y - pair[0]!.y;
@@ -284,6 +303,13 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     dragRef.current = { id: layer.id, mode, startX: event.clientX, startY: event.clientY, layerX: layer.x, layerY: layer.y, centerX, centerY, startDistance: Math.max(1, Math.hypot(dx, dy)), startAngle: Math.atan2(dy, dx), initialScale: layer.scale, initialRotation: layer.rotation };
   };
+  const noteRotation = (id: string, raw: number): number => {
+    const { value, snapped } = snapRotation(raw);
+    if (snapped && rotationSnapRef.current !== value) { try { if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(8); } catch { /* haptics unavailable */ } }
+    rotationSnapRef.current = snapped ? value : null;
+    setRotationHint((current) => current && current.id === id && current.angle === value && current.snapped === snapped ? current : { id, angle: value, snapped });
+    return value;
+  };
   const onStagePointerMove = (event: React.PointerEvent) => {
     if (!pointers.current.has(event.pointerId)) return;
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -292,7 +318,6 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
     if (moveFrame.current !== null) return;
     moveFrame.current = requestAnimationFrame(() => {
       moveFrame.current = null;
-      if (chipPinch.current) { applyChipPinch(); return; }
       const point = latestPointer.current;
       const drag = dragRef.current;
       if (!point || !drag) return;
@@ -305,13 +330,15 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
       }
       if (drag.mode === "rotate" && drag.centerX !== undefined && drag.centerY !== undefined) {
         const angle = Math.atan2(point.y - drag.centerY, point.x - drag.centerX);
-        setDraft((current) => ({ ...current, layers: current.layers.map((item) => item.id === drag.id ? { ...item, rotation: Math.max(-180, Math.min(180, (drag.initialRotation || 0) + (angle - (drag.startAngle || 0)) * 180 / Math.PI)) } : item) }));
+        const snap = noteRotation(drag.id, (drag.initialRotation || 0) + (angle - (drag.startAngle || 0)) * 180 / Math.PI);
+        setDraft((current) => ({ ...current, layers: current.layers.map((item) => item.id === drag.id ? { ...item, rotation: snap } : item) }));
         return;
       }
       if (entries.length >= 2 && drag.pinchDistance) {
         const dx = entries[1]!.x - entries[0]!.x; const dy = entries[1]!.y - entries[0]!.y;
         const distance = Math.max(1, Math.hypot(dx, dy)); const angle = Math.atan2(dy, dx);
-        setDraft((current) => ({ ...current, layers: current.layers.map((item) => item.id === drag.id ? { ...item, scale: Math.max(.25, Math.min(4, (drag.pinchScale || 1) * distance / drag.pinchDistance!)), rotation: Math.max(-180, Math.min(180, (drag.pinchRotation || 0) + (angle - (drag.pinchAngle || 0)) * 180 / Math.PI)) } : item) }));
+        const pinchRotation = noteRotation(drag.id, (drag.pinchRotation || 0) + (angle - (drag.pinchAngle || 0)) * 180 / Math.PI);
+        setDraft((current) => ({ ...current, layers: current.layers.map((item) => item.id === drag.id ? { ...item, scale: Math.max(.25, Math.min(4, (drag.pinchScale || 1) * distance / drag.pinchDistance!)), rotation: pinchRotation } : item) }));
         return;
       }
       const rect = stageRef.current?.getBoundingClientRect(); if (!rect) return;
@@ -321,61 +348,10 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
       setDraft((current) => ({ ...current, layers: current.layers.map((item) => item.id === drag.id ? { ...item, x: Math.max(3, Math.min(97, vertical ? 50 : x)), y: Math.max(5, Math.min(95, horizontal ? 50 : y)) } : item) }));
     });
   };
-  const onStagePointerEnd = (event: React.PointerEvent) => { pointers.current.delete(event.pointerId); if (pointers.current.size < 2 && chipPinch.current) { chipPinch.current = null; chipDrag.current = null; } setCenterGuides({ vertical: false, horizontal: false }); if (pointers.current.size < 2 && dragRef.current) { dragRef.current = null; latestPointer.current = null; if (moveFrame.current !== null) { cancelAnimationFrame(moveFrame.current); moveFrame.current = null; } setHistoryVersion((value) => value + 1); } };
+  const onStagePointerEnd = (event: React.PointerEvent) => { pointers.current.delete(event.pointerId); setCenterGuides({ vertical: false, horizontal: false }); setRotationHint(null); rotationSnapRef.current = null; if (pointers.current.size < 2 && dragRef.current) { dragRef.current = null; latestPointer.current = null; if (moveFrame.current !== null) { cancelAnimationFrame(moveFrame.current); moveFrame.current = null; } setHistoryVersion((value) => value + 1); } };
 
-  // The music chip can be dragged anywhere on the card; a tap (no movement) still opens the trim screen.
-  const chipDrag = useRef<{ startX: number; startY: number; originX: number; originY: number; halfW: number; halfH: number; moved: boolean } | null>(null);
-  const chipPinch = useRef<{ distance: number; angle: number; scale: number; rotation: number; originX: number; originY: number } | null>(null);
-  const startChipPinch = () => {
-    const drag = chipDrag.current; const pair = [...pointers.current.values()].slice(0, 2);
-    if (!drag || pair.length < 2) return;
-    if (!drag.moved) { historyRef.current = [...historyRef.current.slice(-29), clone(draft)]; futureRef.current = []; setHistoryVersion((value) => value + 1); }
-    drag.moved = true;
-    const dx = pair[1]!.x - pair[0]!.x; const dy = pair[1]!.y - pair[0]!.y;
-    chipPinch.current = { distance: Math.max(1, Math.hypot(dx, dy)), angle: Math.atan2(dy, dx), scale: draft.audioChipScale ?? 1, rotation: draft.audioChipRotation ?? 0, originX: drag.originX, originY: drag.originY };
-  };
-  const applyChipPinch = () => {
-    const gesture = chipPinch.current; const pair = [...pointers.current.values()].slice(0, 2);
-    if (!gesture || pair.length < 2) return;
-    const dx = pair[1]!.x - pair[0]!.x; const dy = pair[1]!.y - pair[0]!.y;
-    const scale = Math.max(.5, Math.min(3.5, gesture.scale * Math.max(1, Math.hypot(dx, dy)) / gesture.distance));
-    const rotation = ((((gesture.rotation + (Math.atan2(dy, dx) - gesture.angle) * 180 / Math.PI) % 360) + 540) % 360) - 180;
-    setDraft((current) => ({ ...current, audioChipX: current.audioChipX ?? Math.round(gesture.originX * 100) / 100, audioChipY: current.audioChipY ?? Math.round(gesture.originY * 100) / 100, audioChipScale: Math.round(scale * 100) / 100, audioChipRotation: Math.round(rotation * 10) / 10 }));
-  };
-  const onChipPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (step !== "edit") return;
-    const stage = stageRef.current?.getBoundingClientRect(); if (!stage || !stage.width || !stage.height) return;
-    event.stopPropagation();
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (chipDrag.current) { event.currentTarget.setPointerCapture(event.pointerId); startChipPinch(); return; }
-    const box = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    chipDrag.current = { startX: event.clientX, startY: event.clientY, originX: ((box.left + box.width / 2 - stage.left) / stage.width) * 100, originY: ((box.top + box.height / 2 - stage.top) / stage.height) * 100, halfW: (box.width / 2 / stage.width) * 100, halfH: (box.height / 2 / stage.height) * 100, moved: false };
-  };
-  const onChipPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = chipDrag.current; const stage = stageRef.current?.getBoundingClientRect(); if (!drag || !stage) return;
-    if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (chipPinch.current) { applyChipPinch(); return; }
-    const dx = event.clientX - drag.startX; const dy = event.clientY - drag.startY;
-    if (!drag.moved) {
-      if (Math.hypot(dx, dy) < 6) return;
-      drag.moved = true; historyRef.current = [...historyRef.current.slice(-29), clone(draft)]; futureRef.current = []; setHistoryVersion((value) => value + 1);
-    }
-    let x = drag.originX + (dx / stage.width) * 100; let y = drag.originY + (dy / stage.height) * 100;
-    const vertical = Math.abs(x - 50) < 2.5; const horizontal = Math.abs(y - 50) < 2.5;
-    if (vertical) x = 50; if (horizontal) y = 50;
-    x = Math.max(drag.halfW, Math.min(100 - drag.halfW, x)); y = Math.max(drag.halfH, Math.min(100 - drag.halfH, y));
-    setCenterGuides((current) => current.vertical === vertical && current.horizontal === horizontal ? current : { vertical, horizontal });
-    setDraft((current) => ({ ...current, audioChipX: Math.round(x * 100) / 100, audioChipY: Math.round(y * 100) / 100 }));
-  };
-  const onChipPointerEnd = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = chipDrag.current; chipDrag.current = null;
-    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* pointer already released */ }
-    setCenterGuides({ vertical: false, horizontal: false });
-    if (!drag) return;
-    if (drag.moved) setHistoryVersion((value) => value + 1);
-    else if (event.type === "pointerup" && draft.audio) void openTrimForTrack(draft.audio, draft.audioStart, draft.audioEnd);
-  };
+  // The music chip always stays in its own static, responsive spot (never moved, scaled or rotated). Tapping it opens the trim screen.
+  const onChipPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => { event.stopPropagation(); };
 
   async function loadAudioPreview(track: AudioTrack, start: number, end: number) {
     setAudioPlayhead(start);
@@ -444,14 +420,16 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
     const tags = tagLayer === undefined ? draft.tags : tagLayer.split(/[,;\n]+|\s+(?=#)/).map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean).slice(0, 8);
     setPublishBusy(true); setPublishError("");
     try {
-      const payload = { backgroundId: draft.backgroundId, layers, text, reference, caption, tags, audioId: draft.audio?.id || null, audioStart: draft.audioStart, audioEnd: draft.audioEnd, audioDisplay: draft.audioDisplay, audioChipX: draft.audioChipX ?? null, audioChipY: draft.audioChipY ?? null, audioChipScale: draft.audioChipScale ?? null, audioChipRotation: draft.audioChipRotation ?? null };
+      const payload = { backgroundId: draft.backgroundId, layers, text, reference, caption, tags, audioId: draft.audio?.id || null, audioStart: draft.audioStart, audioEnd: draft.audioEnd, audioDisplay: draft.audioDisplay, audioChipX: null, audioChipY: null, audioChipScale: null, audioChipRotation: null };
       const result = initialPost ? await api.ijamboUpdatePost(initialPost.id, payload) : await api.ijamboCreatePost(payload);
-      localStorage.removeItem(DRAFT_KEY); onPublished(result.post as IjamboPost);
+      if (!initialPost) { const key = draftKey(); if (key) localStorage.removeItem(key); } leavingRef.current = true; onPublished(result.post as IjamboPost);
     } catch (cause) { setPublishError(cause instanceof Error ? cause.message : "The post could not be published."); }
     finally { setPublishBusy(false); }
   };
 
   const discardAsking = useRef(false);
+  // Set once the creator is on its way out (discarded or published): history pops caused by leaving must not be treated as Back presses.
+  const leavingRef = useRef(false);
   // Hide the app's bottom navigation for as long as the creator/editor is open.
   // (The embedded /create page keeps the bottom navigation and Install app button visible instead.)
   useEffect(() => {
@@ -459,29 +437,44 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
     document.documentElement.classList.add("ijambo-studio-open");
     return () => document.documentElement.classList.remove("ijambo-studio-open");
   }, [embedded]);
-  const closeStudio = async (fromBackButton = false) => {
+  const closeStudio = async (_fromBackButton = false) => {
     if (discardAsking.current) return;
     discardAsking.current = true;
     const accepted = await askConfirm("Discard your unsaved Ijambo changes?", { title: "Discard your changes?", confirmLabel: "Yes, discard", cancelLabel: "Keep editing", tone: "danger" });
     discardAsking.current = false;
-    if (!accepted) { if (fromBackButton) window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
+    // Keep editing: nothing else to do. (A Back press already put the creator's own history entry back before asking, so the stack is intact.)
+    if (!accepted) return;
+    leavingRef.current = true;
+    // The confirmation removes its own history entry right after it closes; let that finish before leaving so the two never race.
+    await waitForHistoryPop();
     ijamboAudioEngine.stop(true);
-    localStorage.removeItem(DRAFT_KEY);
+    if (!initialPost) { const key = draftKey(); if (key) localStorage.removeItem(key); }
     onClose();
   };
 
+  // The creator owns exactly ONE history entry (pushed on open) so the phone Back button closes a sheet / asks to discard instead of leaving the page.
+  // Dialogs opened on top of it (the discard confirmation) push and pop their own entries; when one of those closes, the browser lands back on
+  // the creator's entry and fires "popstate" too. That is NOT a Back press and must never ask again, close the creator or redirect.
+  const backRef = useRef({ audioSheet, showBackgrounds, toolSheet, showTextTypes, closeAudioSheet, closeStudio });
+  backRef.current = { audioSheet, showBackgrounds, toolSheet, showTextTypes, closeAudioSheet, closeStudio };
   useEffect(() => {
+    const onOurEntry = () => Boolean((window.history.state as { ijamboStudio?: boolean } | null)?.ijamboStudio);
+    const pushOurEntry = () => { try { window.history.pushState({ ...(window.history.state || {}), __modal: undefined, ijamboStudio: true }, "", window.location.href); } catch { /* History unavailable: Back simply behaves as before. */ } };
+    if (!onOurEntry()) pushOurEntry();
     const onPopState = () => {
-      if (audioSheet) { closeAudioSheet(); window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
-      if (showBackgrounds) { setShowBackgrounds(false); window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
-      if (toolSheet) { setToolSheet(null); window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
-      if (showTextTypes) { setShowTextTypes(false); window.history.pushState({ ijamboStudio: true }, "", window.location.href); return; }
-      void closeStudio(true);
+      if (leavingRef.current || onOurEntry()) return;
+      // A real Back press removed the creator's entry: restore it first, then react (close the top-most sheet, otherwise ask to discard).
+      pushOurEntry();
+      const current = backRef.current;
+      if (current.audioSheet) { current.closeAudioSheet(); return; }
+      if (current.showBackgrounds) { setShowBackgrounds(false); return; }
+      if (current.toolSheet) { setToolSheet(null); return; }
+      if (current.showTextTypes) { setShowTextTypes(false); return; }
+      void current.closeStudio(true);
     };
-    window.history.pushState({ ijamboStudio: true }, "", window.location.href);
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [audioSheet, showBackgrounds, toolSheet, showTextTypes]);
+  }, []);
 
   // While any sheet is open the persistent bottom navigation (and Install button) is hidden so the sheet content is fully visible.
   useEffect(() => {
@@ -578,6 +571,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
           <div ref={stageRef} className={`ij-studio-canvas no-swipe ij-theme-${backgroundThemeClass(background)} ${step === "preview" ? "is-preview" : ""}`} style={{ background: background.definition.background }} onPointerDown={step === "edit" ? onStagePointerDown : undefined} onPointerMove={step === "edit" ? onStagePointerMove : undefined} onPointerUp={step === "edit" ? onStagePointerEnd : undefined} onPointerCancel={step === "edit" ? onStagePointerEnd : undefined}>
             <IjamboBackgroundArt backgroundId={draft.backgroundId}/>
             {step === "edit" && centerGuides.vertical && <span className="ij-studio-snap-guide is-vertical" aria-hidden="true"/>}{step === "edit" && centerGuides.horizontal && <span className="ij-studio-snap-guide is-horizontal" aria-hidden="true"/>}
+            {step === "edit" && rotationHint && (() => { const target = draft.layers.find((item) => item.id === rotationHint.id); return target ? <>{rotationHint.snapped && <span className="ij-rotate-guide" style={{ left: `${target.x}%`, top: `${target.y}%`, transform: `translate(-50%, -50%) rotate(${rotationHint.angle}deg)` }} aria-hidden="true"/>}<span className={`ij-rotate-badge ${rotationHint.snapped ? "is-snapped" : ""}`} aria-hidden="true">{Math.round(rotationHint.angle)}°</span></> : null; })()}
             {draft.layers.map((layer) => {
               const isShape = layer.type === "circle" || layer.type === "rectangle" || layer.type === "square";
               const shapeStyle: React.CSSProperties = isShape ? { width: `${layer.shapeWidth || (layer.type === "rectangle" ? 46 : 22)}%`, height: layer.type === "circle" || layer.type === "square" ? "auto" : `${layer.shapeHeight || 15}%`, aspectRatio: layer.type === "circle" || layer.type === "square" ? "1 / 1" : undefined, backgroundColor: layer.style.color, opacity: layer.shapeOpacity ?? .24, borderRadius: layer.type === "circle" ? "50%" : layer.type === "square" ? "8%" : "9px" } : {};
@@ -587,7 +581,7 @@ export function IjamboStudio({ onClose, onPublished, initialPost, embedded = fal
               </div>;
             })}
             {draft.reference && !draft.layers.some((layer) => layer.source === "reference") && <span className="ij-studio-reference">{draft.reference}</span>}
-            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip ${draft.audioDisplay === "sticker" ? "is-sticker" : ""} ${draft.audioChipX != null && draft.audioChipY != null ? "is-placed" : ""}`} style={draft.audioChipX != null && draft.audioChipY != null ? { left: `${draft.audioChipX}%`, top: `${draft.audioChipY}%`, bottom: "auto", transform: `translate(-50%, -50%) scale(${draft.audioChipScale ?? 1}) rotate(${draft.audioChipRotation ?? 0}deg)` } : undefined} onPointerDown={onChipPointerDown} onPointerMove={onChipPointerMove} onPointerUp={onChipPointerEnd} onPointerCancel={onChipPointerEnd} onKeyDown={step === "edit" ? (event) => { if ((event.key === "Enter" || event.key === " ") && draft.audio) { event.preventDefault(); void openTrimForTrack(draft.audio, draft.audioStart, draft.audioEnd); } } : undefined} tabIndex={step === "preview" ? -1 : 0}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
+            {draft.audio && draft.audioDisplay !== "none" && <button type="button" className={`ij-studio-music-chip is-static ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`} onPointerDown={onChipPointerDown} onClick={step === "edit" ? () => { if (draft.audio) void openTrimForTrack(draft.audio, draft.audioStart, draft.audioEnd); } : undefined} tabIndex={step === "preview" ? -1 : 0} aria-label={`Music: ${draft.audio.title}. Tap to trim`}><span className="ij-mini-eq"><i/><i/><i/></span><span>{draft.audio.title}</span><small>{draft.audio.artist}</small></button>}
           </div>
         </div>
       </section>

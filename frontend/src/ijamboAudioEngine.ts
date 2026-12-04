@@ -11,6 +11,7 @@ class IjamboAudioEngine {
   private generation = 0;
   private raf = 0;
   private loopTransition = false;
+  private guardTimer = 0;
   private muted = false;
   private status: IjamboAudioStatus = { playing: false, blocked: false, currentTime: 0, url: "" };
   private listeners = new Set<(state: IjamboAudioStatus) => void>();
@@ -139,6 +140,7 @@ class IjamboAudioEngine {
     if (!element || !url) return false;
     const generation = ++this.generation;
     this.stopLoopMonitor();
+    this.stopGuard();
     this.loopTransition = false;
     element.pause();
     this.activeUrl = url;
@@ -161,6 +163,7 @@ class IjamboAudioEngine {
       await element.play();
       this.emit({ playing: true, blocked: false, currentTime: element.currentTime });
       this.monitor(generation);
+      this.startGuard(generation);
       return true;
     } catch {
       if (generation === this.generation) this.emit({ playing: false, blocked: true });
@@ -172,9 +175,9 @@ class IjamboAudioEngine {
     const step = () => {
       const element = this.audio;
       if (!element || generation !== this.generation || element.paused) { this.raf = 0; return; }
-      if (this.looping && !this.loopTransition && this.endAt > this.startAt && element.currentTime >= this.endAt - 0.055) {
-        this.transitionLoop(generation);
-        return;
+      if (this.endAt > this.startAt && !this.loopTransition && element.currentTime >= this.endAt - 0.055) {
+        if (this.looping) { this.transitionLoop(generation); return; }
+        this.pause(); return;
       }
       this.emit({ currentTime: element.currentTime });
       this.raf = requestAnimationFrame(step);
@@ -182,11 +185,32 @@ class IjamboAudioEngine {
     if (!this.raf) this.raf = requestAnimationFrame(step);
   }
 
+  /** Independent watchdog: even if animation frames are throttled or a loop hand-over was interrupted, playback can never run past the clip end. */
+  private startGuard(generation: number) {
+    this.stopGuard();
+    if (typeof window === "undefined") return;
+    this.guardTimer = window.setInterval(() => {
+      const element = this.audio;
+      if (!element || generation !== this.generation) { this.stopGuard(); return; }
+      if (element.paused || this.loopTransition || this.endAt <= this.startAt) return;
+      const time = element.currentTime;
+      const outside = time >= this.endAt - 0.02 || time < this.startAt - 0.5;
+      if (!outside) {
+        // The frame-based monitor stopped (it must always be running while playing): restart it.
+        if (!this.raf) this.monitor(generation);
+        return;
+      }
+      if (this.looping) this.transitionLoop(generation);
+      else this.pause();
+    }, 70);
+  }
+  private stopGuard() { if (this.guardTimer && typeof window !== "undefined") window.clearInterval(this.guardTimer); this.guardTimer = 0; }
+
   private transitionLoop(generation: number) {
     const element = this.audio;
     if (!element || generation !== this.generation || this.loopTransition) return;
     this.loopTransition = true;
-    this.raf = 0;
+    this.stopLoopMonitor();
     const originalVolume = element.volume;
     const fadeMs = 35;
     let fadeStarted = 0;
@@ -211,13 +235,14 @@ class IjamboAudioEngine {
         if (inProgress < 1) { this.raf = requestAnimationFrame(fadeIn); return; }
         fadeInFinished = true;
         this.loopTransition = false;
+        this.raf = 0; // the id held here belongs to this finished callback; without clearing it the loop monitor would never restart (clip played only twice)
         try { element.volume = originalVolume; } catch { /* ignore */ }
         this.emit({ currentTime: element.currentTime });
         this.monitor(generation);
       };
       const onSeeked = () => beginFadeIn();
       element.addEventListener("seeked", onSeeked, { once: true });
-      try { element.currentTime = this.startAt; } catch { element.removeEventListener("seeked", onSeeked); this.loopTransition = false; return; }
+      try { element.currentTime = this.startAt; } catch { element.removeEventListener("seeked", onSeeked); this.loopTransition = false; this.raf = 0; try { element.volume = originalVolume; } catch { /* ignore */ } this.monitor(generation); return; }
       if (!element.seeking && Math.abs(element.currentTime - this.startAt) < 0.08) {
         element.removeEventListener("seeked", onSeeked);
         beginFadeIn();
@@ -227,7 +252,7 @@ class IjamboAudioEngine {
   }
 
   private stopLoopMonitor() { if (this.raf && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(this.raf); this.raf = 0; }
-  pause() { this.generation += 1; this.loopTransition = false; this.stopLoopMonitor(); this.audio?.pause(); if (this.audio) { try { this.audio.volume = 1; } catch { /* ignore */ } } this.emit({ playing: false }); }
+  pause() { this.generation += 1; this.loopTransition = false; this.stopLoopMonitor(); this.stopGuard(); this.audio?.pause(); if (this.audio) { try { this.audio.volume = 1; } catch { /* ignore */ } } this.emit({ playing: false }); }
   stop(release = false) {
     this.pause();
     if (release && this.audio) { this.audio.removeAttribute("src"); this.audio.load(); this.activeUrl = ""; this.emit({ url: "", currentTime: 0 }); }

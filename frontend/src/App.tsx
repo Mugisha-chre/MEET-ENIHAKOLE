@@ -26,7 +26,7 @@ const loadIjamboPage = () => import("./IjamboPage");
 const IjamboPage = lazy(() => loadIjamboPage().then((module) => ({ default: module.IjamboPage })));
 // Fetch the Ijambo code in the background once the app is idle, so opening it is instant.
 if (typeof window !== "undefined") { const warmIjambo = () => { void loadIjamboPage(); }; const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void, opts: { timeout: number }) => void); if (idle) idle(warmIjambo, { timeout: 4000 }); else setTimeout(warmIjambo, 2500); }
-import { askConfirm, type DialogRequest } from "./dialogs";
+import { askConfirm, waitForHistoryPop, type DialogRequest } from "./dialogs";
 
 interface AppContextValue {
   user: User | null;
@@ -997,9 +997,17 @@ function CreateIjamboPage() {
       if (!/^\/ijambo(?:\/|$)/.test(window.location.pathname)) root.classList.remove("ijambo-route");
     };
   }, []);
-  // Reloading or going "back" onto this page never reopens a stale creator.
-  if (!user || navigationType === "POP") return <Navigate to={user ? "/ijambo" : "/"} replace />;
-  const leave = () => startTransition(() => navigate("/ijambo", { replace: true }));
+  // Reloading or going "back" onto this page never reopens a stale creator. This is decided ONCE, when the page first mounts: dialogs inside the
+  // creator (e.g. "Discard your changes?") add and remove history entries, and those pops must never be mistaken for arriving here by Back.
+  const [arrivedByPop] = useState(() => navigationType === "POP");
+  if (!user || arrivedByPop) return <Navigate to={user ? "/ijambo" : "/"} replace />;
+  const leave = () => {
+    const toIjambo = () => startTransition(() => navigate("/ijambo", { replace: true }));
+    // The creator pushed one history entry of its own (so Back can ask to discard). Remove it first, so Back from Ijambo returns to the real previous page.
+    const state = window.history.state as { ijamboStudio?: boolean; __modal?: string } | null;
+    if (state?.ijamboStudio && !state.__modal) { const popped = waitForHistoryPop(); window.history.back(); void popped.then(toIjambo); return; }
+    toIjambo();
+  };
   return (
     <Suspense fallback={<div className="ij-studio-loading ij-studio-loading-embedded">Opening the Ijambo creator…</div>}>
       <IjamboStudioLazy embedded onClose={leave} onPublished={() => { window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Your Ijambo post is now published." } })); leave(); }}/>
