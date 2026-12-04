@@ -226,7 +226,7 @@ export function RecordingsPage() {
   }
 
   return <div className="management-page page-enter">
-    <div className="management-heading"><div><p className="section-overline">LISTEN BACK TO YOUR PRAYERS</p><h1>Recorded Prayers</h1><p>Public online prayer recordings and private recordings from prayers you hosted or attended.</p></div></div>
+    <div className="management-heading"><div><p className="section-overline">LISTEN BACK TO YOUR PRAYERS</p><h1>Recorded Prayers</h1></div></div>
     {error && <div className="inline-error" role="alert">{error}</div>}
     {loading ? <div className="rec-list" aria-busy="true" aria-label="Loading audio recordings">{Array.from({ length: 8 }, (_, index) => <RecordingRowSkeleton key={index}/>)}</div> : recordings.length === 0 ? <div className="management-empty recordings-empty"><span className="recordings-empty-art" aria-hidden="true"><span className="recordings-empty-ring"/><span className="recordings-empty-icon"><Headphones size={30}/></span></span><b>No completed audio recordings yet</b><span className="recordings-empty-text">Finished public online prayers and recordings from prayers you attended will appear here.</span><div className="recordings-empty-hints"><span><AudioLines size={14}/> Public prayers</span><span><ShieldCheck size={14}/> Prayers you attended</span><span><Clock3 size={14}/> Ready after the prayer ends</span></div></div> : <div className="rec-list">{recordings.map((item) => <LazyMount key={item.id} fallback={<RecordingRowSkeleton/>}><RecordingRow item={item} active={playingId === item.id} playbackUrl={playingId === item.id ? playbackUrl : ""} busy={busyId === item.id} onOpen={(row) => void play(row)}/></LazyMount>)}</div>}
   </div>;

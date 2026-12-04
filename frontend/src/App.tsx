@@ -638,7 +638,7 @@ export default function App() {
         writeCache(`meeting:${user.id}:${meeting.slug}`, meeting);
         void refreshMeetings(true);
       }} />}
-      {!location.pathname.startsWith("/room/") && !location.pathname.startsWith("/meeting/") && <InstallPwaButton />}
+      {!location.pathname.startsWith("/room/") && !location.pathname.startsWith("/meeting/") && <InstallPwaButton onToggleSidebar={() => setMobileNavOpen((open) => !open)} sidebarOpen={mobileNavOpen} />}
       <ToastHost />
       <TextEntryManager />
     </AppContext.Provider>
@@ -808,7 +808,7 @@ function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: (
 
 type PwaPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
-function InstallPwaButton({ inline = false }: { inline?: boolean }) {
+function InstallPwaButton({ inline = false, onToggleSidebar, sidebarOpen = false }: { inline?: boolean; onToggleSidebar?: () => void; sidebarOpen?: boolean }) {
   const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
   const [deferred, setDeferred] = useState<PwaPromptEvent | null>(() => ((window as unknown as { __pwaPrompt?: PwaPromptEvent }).__pwaPrompt ?? null));
   const [installed, setInstalled] = useState(isStandalone);
@@ -828,7 +828,12 @@ function InstallPwaButton({ inline = false }: { inline?: boolean }) {
     return () => { window.removeEventListener("pwa-prompt-ready", onReady); window.removeEventListener("appinstalled", onInstalled); media.removeEventListener("change", onDisplay); };
   }, []);
 
-  if (installed || (!deferred && !isIos)) return null;
+  // Once the app is installed this same corner button becomes the sidebar toggle (phones only; the sidebar is always visible on larger screens).
+  if (installed) {
+    if (inline || !onToggleSidebar) return null;
+    return <div className={`pwa-install pwa-install-sidebar ${hasBottomNav ? "" : "pwa-install-no-nav"}`}><button type="button" className="pwa-install-button" onClick={onToggleSidebar} title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded={sidebarOpen}><Menu size={20}/></button></div>;
+  }
+  if (!deferred && !isIos) return null;
 
   const install = async () => {
     if (!deferred) { setIosTip((v) => !v); return; }

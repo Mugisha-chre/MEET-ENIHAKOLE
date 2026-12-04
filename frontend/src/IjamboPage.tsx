@@ -479,8 +479,14 @@ function IjamboPageInner() {
     return () => page.removeEventListener("wheel", onWheel);
   }, [studioOpen, editingPost]);
 
+  // Likes update the screen instantly (heart and count) and never wait for the server. Each post keeps its own request counter so a
+  // late answer to an older tap can't overwrite a newer tap, and a failed request returns to the last state the server confirmed.
+  const postsRef = useRef(posts);
+  postsRef.current = posts;
+  const likeSeq = useRef<Record<string, number>>({});
+  const likeConfirmed = useRef<Record<string, { liked: boolean; count: number }>>({});
   const toggleLike = useCallback((id: string, force?: boolean) => {
-    const target = posts.find((post) => post.id === id);
+    const target = postsRef.current.find((post) => post.id === id);
     if (!target) return;
     const currentlyLiked = Boolean(target.likedByMe);
     if (force && currentlyLiked) return;
@@ -491,16 +497,31 @@ function IjamboPageInner() {
     }
     const nextLiked = force ? true : !currentlyLiked;
     const previousCount = target.likes || 0;
-    setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: nextLiked, likes: Math.max(0, previousCount + (nextLiked ? 1 : -1)) } : post));
+    if (!likeConfirmed.current[id]) likeConfirmed.current[id] = { liked: currentlyLiked, count: previousCount };
+    const seq = (likeSeq.current[id] = (likeSeq.current[id] || 0) + 1);
+    const nextCount = Math.max(0, previousCount + (nextLiked ? 1 : -1));
+    postsRef.current = postsRef.current.map((post) => post.id === id ? { ...post, likedByMe: nextLiked, likes: nextCount } : post);
+    setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: nextLiked, likes: nextCount } : post));
     const request = nextLiked ? api.ijamboLike(id) : api.ijamboUnlike(id);
     void request.then((result) => {
+      likeConfirmed.current[id] = { liked: result.likedByMe, count: result.likeCount };
+      if (likeSeq.current[id] !== seq) return;
       setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: result.likedByMe, likes: result.likeCount } : post));
     }).catch((cause) => {
-      setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: currentlyLiked, likes: previousCount } : post));
+      if (likeSeq.current[id] !== seq) return;
+      const back = likeConfirmed.current[id] || { liked: currentlyLiked, count: previousCount };
+      setPosts((current) => current.map((post) => post.id === id ? { ...post, likedByMe: back.liked, likes: back.count } : post));
       if ((cause as { status?: number })?.status === 401) window.dispatchEvent(new CustomEvent("meet-open-auth"));
       toast(cause instanceof Error ? cause.message : "Your like could not be saved.");
     });
-  }, [posts]);
+  }, []);
+  // The profile button on the Ijambo feed only appears once everything has loaded (feed, font, first track, creator).
+  const profileReady = ready && !creatorLoading;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("ij-feed-ready", profileReady);
+    return () => root.classList.remove("ij-feed-ready");
+  }, [profileReady]);
   const toggleSave = useCallback((id: string) => {
     setSaved((current) => { const has = current.includes(id); const next = has ? current.filter((v) => v !== id) : [...current, id]; writeList(SAVES_KEY, next); toast(has ? "Removed from saved" : "Saved to your collection"); return next; });
   }, []);
