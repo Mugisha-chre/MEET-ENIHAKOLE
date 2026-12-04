@@ -6373,3 +6373,72 @@ html.ij-overlay-open .mobile-pill-nav, html.ij-overlay-open .mobile-bottom-nav, 
 .ij-published-music.is-sticker { padding-left: 7px; }
 .ij-studio-immersive .ij-studio-music-chip.is-sticker .ij-chip-cover, .ij-trim-preview-canvas > .ij-trim-chip.is-sticker .ij-chip-cover { width: 3.4em; height: 3.4em; border-radius: .6em; }
 .ij-studio-music-chip.is-placed.is-sticker .ij-chip-cover, .ij-trim-chip.is-placed.is-sticker .ij-chip-cover { width: 3.4em; height: 3.4em; }
+
+/* Calendar previous / next buttons: soft red instead of the dark fill. */
+.calendar-month-row .room-icon-button { color: #f6d9e0; border-color: rgba(214,106,138,.35); background: rgba(143,33,65,.38); }
+.calendar-month-row .room-icon-button:hover:not(:disabled) { color: #fff; border-color: rgba(214,106,138,.55); background: rgba(143,33,65,.6); }
+:root[data-theme="light"] .calendar-month-row .room-icon-button { color: #8f2141; border-color: #efc6d1; background: #f9dce3; }
+:root[data-theme="light"] .calendar-month-row .room-icon-button:hover:not(:disabled) { color: #7a1a38; border-color: #e6aebd; background: #f3c9d4; }
+
+/* Title sticker (published feed, studio and trimmer preview share one layout): cover, equalizer, title over artist.
+   The cover sits with the same 7px gap from the top, left and bottom edges of the sticker. */
+.ij-music-row .ij-published-music.is-sticker, .ij-published-music.is-sticker { gap: 10px; min-height: 0; padding: 7px 14px 7px 7px; align-items: center; border-radius: 14px; }
+.ij-published-music.is-sticker .ij-chip-cover { width: 40px; height: 40px; border-radius: 9px; }
+.ij-published-music.is-sticker > span:last-child { min-width: 0; }
+.ij-studio-immersive .ij-studio-music-chip.is-sticker, .ij-trim-preview-canvas > .ij-trim-chip.is-sticker { flex-direction: row; align-items: center; gap: .8em; padding: .6em 1.1em .6em .6em; border-radius: 1.2em; }
+.ij-studio-immersive .ij-studio-music-chip.is-sticker .ij-chip-cover, .ij-trim-preview-canvas > .ij-trim-chip.is-sticker .ij-chip-cover { width: 3.6em; height: 3.6em; border-radius: .8em; }
+.ij-studio-immersive .ij-studio-music-chip.is-sticker .ij-mini-eq, .ij-trim-preview-canvas > .ij-trim-chip.is-sticker .ij-mini-eq { align-self: center; }
+.ij-chip-text { display: grid; min-width: 0; gap: .1em; text-align: left; }
+.ij-studio-immersive .ij-studio-music-chip .ij-chip-text, .ij-trim-chip .ij-chip-text { overflow: hidden; }
+.ij-studio-immersive .ij-studio-music-chip .ij-chip-text b, .ij-trim-chip .ij-chip-text b { overflow: hidden; font-size: 1em; text-overflow: ellipsis; white-space: nowrap; }
+.ij-studio-immersive .ij-studio-music-chip.is-sticker .ij-chip-text small, .ij-trim-chip .ij-chip-text small { display: block; overflow: hidden; color: rgba(255,255,255,.72); font-size: .85em; text-overflow: ellipsis; white-space: nowrap; }
+.ij-trim-preview-canvas > .ij-trim-chip.is-sticker > .ij-chip-text { max-width: none; }
+
+/* Edit / delete buttons on the feed: a little smaller so they sit in line with the menu, + and profile buttons. */
+@media (max-width: 720px) {
+  .ij-page .ij-owner-tools { align-items: center; height: 40px; gap: 7px; }
+  .ij-page .ij-owner-tools button { width: 32px; height: 32px; }
+  .ij-page .ij-owner-tools button svg { width: 15px; height: 15px; }
+}
+.ij-studio-immersive .ij-studio-music-chip.is-sticker { min-height: 0; }
+
+/* Edit profile only: buttons sit lower in the sheet, and its full-name screen is lighter with a gap between Save and the keyboard. */
+@media (max-width: 720px) {
+  .profile-edit-content { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .profile-edit-content .auth-email-form { margin-bottom: 0; }
+  .profile-edit-content .profile-edit-actions { margin-top: 14px; }
+}
+.text-entry-compact .text-entry-footer { padding-top: 10px; padding-bottom: calc(26px + env(safe-area-inset-bottom, 0px)); }
+.text-entry-compact .text-entry-save { width: min(100%, 520px); min-height: 46px; border-radius: 11px; font-size: 14px; }
+
+/* Meeting tools tabs (Messages / People / Private chats / Notes): the strip never shrinks, so long Messages or Notes can no longer squeeze and clip the pills. */
+.messages-modal > .meeting-panel-tabs { flex: 0 0 auto; box-sizing: border-box; min-height: 52px; padding-top: 9px; padding-bottom: 9px; align-items: center; }
+.messages-modal > .meeting-panel-tabs .meeting-panel-tab { flex: 0 0 auto; height: 34px; min-height: 34px; margin: 0; padding-top: 0; padding-bottom: 0; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.messages-modal > .messages-modal-header, .messages-modal > .messages-composer { flex-shrink: 0; }
+
+/* In the full-screen room the Messages / People / Private chat / Notes panels fill the screen: no outer margins, no rounded gap around them. */
+.conference-fullscreen-target.is-fullscreen .messages-modal-backdrop,
+.conference-fullscreen-target.is-pseudo-fullscreen .messages-modal-backdrop { padding: 0 0 var(--kb-inset, 0px) !important; align-items: stretch !important; }
+.conference-fullscreen-target.is-fullscreen .messages-modal,
+.conference-fullscreen-target.is-pseudo-fullscreen .messages-modal { height: 100% !important; max-height: 100% !important; border-radius: 0 !important; border-top: 0 !important; border-right: 0 !important; border-bottom: 0 !important; box-shadow: none; }
+@media (max-width: 720px) {
+  .conference-fullscreen-target.is-fullscreen .messages-modal-backdrop,
+  .conference-fullscreen-target.is-pseudo-fullscreen .messages-modal-backdrop { padding: 0 0 var(--kb-inset, 0px) !important; }
+  .conference-fullscreen-target.is-fullscreen .messages-modal,
+  .conference-fullscreen-target.is-pseudo-fullscreen .messages-modal { width: 100% !important; max-width: 100% !important; border: 0 !important; }
+}
+
+/* While presenting (shared screen or Bible verse): at most four people per screen, laid out by how many are really on it (1, 2, 3 or 4 cards) so no card is ever cut or clipped. */
+.participant-grid-wrap.has-screen-share .participant-grid[class*="participant-grid-count-"] { display: grid !important; grid-template-rows: minmax(0, 1fr) !important; grid-auto-rows: minmax(0, 1fr); gap: 8px; justify-content: center; align-content: stretch; overflow: hidden !important; }
+.participant-grid-wrap.has-screen-share .participant-grid[class*="participant-grid-count-"] > .participant-card.participant-card { position: relative !important; inset: auto !important; grid-column: auto !important; grid-row: auto !important; width: 100% !important; height: 100% !important; min-width: 0; min-height: 0; aspect-ratio: auto !important; right: auto !important; bottom: auto !important; }
+.participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-1 { grid-template-columns: minmax(0, 420px) !important; }
+.participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-2 { grid-template-columns: repeat(2, minmax(0, 380px)) !important; }
+.participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-3 { grid-template-columns: repeat(3, minmax(0, 340px)) !important; }
+.participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-4 { grid-template-columns: repeat(4, minmax(0, 300px)) !important; }
+@media (max-width: 720px) {
+  .participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-1 { grid-template-columns: minmax(0, 1fr) !important; }
+  .participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-2 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-3,
+  .participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-4 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; grid-template-rows: repeat(2, minmax(0, 1fr)) !important; }
+  .participant-grid-wrap.has-screen-share .participant-grid.participant-grid-count-3 > .participant-card.participant-card:nth-child(3) { grid-column: 1 / -1 !important; }
+}

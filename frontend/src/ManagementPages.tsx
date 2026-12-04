@@ -7,6 +7,7 @@ import { CustomSelect, type SelectOption } from "./CustomSelect";
 import { patchCache, readCache, writeCache } from "./cache";
 import { IjamboAudioAdmin } from "./IjamboAudioAdmin";
 import { askConfirm } from "./dialogs";
+import { useBackClose } from "./backClose";
 import { observeNear } from "./nearViewport";
 
 function messageOf(error: unknown, fallback: string) {
@@ -371,6 +372,7 @@ export function AdminCenterPage() {
   const [recordingSort, setRecordingSort] = useState("newest");
   const [activitySort, setActivitySort] = useState("newest");
   const [selectedMeeting, setSelectedMeeting] = useState<any>(null);
+  useBackClose(Boolean(selectedMeeting), () => setSelectedMeeting(null));
   const [attendance, setAttendance] = useState<any[]>([]);
   const [attendancePagination, setAttendancePagination] = useState<PageInfo>(EMPTY_PAGE);
   const [loading, setLoading] = useState(() => ({ overview: !readCache("admin:overview"), meetings: !cachedAdmin("meetings", 1, "", "newest"), users: !cachedAdmin("users", 1, "", "newest"), recordings: !cachedAdmin("recordings", 1, "", "newest"), activity: !cachedAdmin("activity", 1, "", "newest"), recentActivity: !cachedAdmin("recent-activity", 1, "", "newest"), attendance: false }));

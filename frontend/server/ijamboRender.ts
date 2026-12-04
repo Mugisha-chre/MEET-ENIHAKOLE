@@ -64,83 +64,166 @@ function splitGradientArgs(value: string): string[] {
   parts.push(value.slice(start).trim());
   return parts.filter(Boolean);
 }
-function colorStop(raw: string): { color: string; opacity: number; offset?: number } | null {
-  const token = raw.trim();
-  const colorMatch = token.match(/(#[\da-f]{3,8}|transparent|white|black)/i);
-  if (!colorMatch) return null;
-  const rawColor = colorMatch[1]!.toLowerCase();
-  let color = rawColor; let opacity = 1;
-  if (rawColor === "transparent") { color = "#000000"; opacity = 0; }
-  else if (rawColor === "white") color = "#ffffff";
-  else if (rawColor === "black") color = "#000000";
-  else if (rawColor.length === 4) color = `#${rawColor[1]}${rawColor[1]}${rawColor[2]}${rawColor[2]}${rawColor[3]}${rawColor[3]}`;
-  else if (rawColor.length === 5) { color = `#${rawColor[1]}${rawColor[1]}${rawColor[2]}${rawColor[2]}${rawColor[3]}${rawColor[3]}`; opacity = parseInt(rawColor[4]! + rawColor[4]!, 16) / 255; }
-  else if (rawColor.length === 9) { opacity = parseInt(rawColor.slice(7, 9), 16) / 255; color = rawColor.slice(0, 7); }
-  else if (rawColor.length === 7) color = rawColor;
-  else return null;
-  const offsetMatch = token.match(/(-?\d+(?:\.\d+)?)%\s*$/);
-  return { color, opacity, ...(offsetMatch ? { offset: Math.max(0, Math.min(100, Number(offsetMatch[1]))) } : {}) };
+// 1 CSS px of the in-app card (about 390px wide) in share-image units.
+const PX = WIDTH / 390;
+type ParsedStop = { color: string; opacity: number; offsets: Array<{ value: number; unit: "%" | "px" }> };
+function parseColor(raw: string): { color: string; opacity: number; transparent: boolean } | null {
+  const m = raw.match(/(#[\da-f]{3,8}\b|transparent|white|black)/i);
+  if (!m) return null;
+  const c = m[1]!.toLowerCase();
+  if (c === "transparent") return { color: "#000000", opacity: 0, transparent: true };
+  if (c === "white") return { color: "#ffffff", opacity: 1, transparent: false };
+  if (c === "black") return { color: "#000000", opacity: 1, transparent: false };
+  const h = c.slice(1);
+  if (h.length === 3 || h.length === 4) {
+    const full = h.split("").map((ch) => ch + ch).join("");
+    return { color: `#${full.slice(0, 6)}`, opacity: h.length === 4 ? parseInt(full.slice(6, 8), 16) / 255 : 1, transparent: false };
+  }
+  if (h.length === 6) return { color: `#${h}`, opacity: 1, transparent: false };
+  if (h.length === 8) return { color: `#${h.slice(0, 6)}`, opacity: parseInt(h.slice(6, 8), 16) / 255, transparent: false };
+  return null;
 }
+function parseStop(raw: string): (ParsedStop & { transparent: boolean }) | null {
+  const token = raw.trim();
+  const parsed = parseColor(token);
+  if (!parsed) return null;
+  const rest = token.replace(/(#[\da-f]{3,8}\b|transparent|white|black)/i, " ");
+  const offsets = [...rest.matchAll(/(-?\d*\.?\d+)\s*(%|px)?/g)].slice(0, 2).map((m) => ({ value: Number(m[1]), unit: (m[2] === "px" ? "px" : "%") as "%" | "px" }));
+  return { color: parsed.color, opacity: parsed.opacity, transparent: parsed.transparent, offsets };
+}
+// Turns CSS colour stops into SVG stops. `length` is the CSS gradient-ray length in share units, used to convert px stops.
+// CSS blends in premultiplied alpha, so a `transparent` stop takes the colour of its neighbour (only the opacity fades).
+function stopsToSvg(args: string[], length: number): string {
+  const parsed = args.map(parseStop).filter((item): item is NonNullable<typeof item> => Boolean(item));
+  if (!parsed.length) return "";
+  const flat: Array<{ color: string; opacity: number; transparent: boolean; offset: number | null }> = [];
+  for (const stop of parsed) {
+    if (!stop.offsets.length) flat.push({ color: stop.color, opacity: stop.opacity, transparent: stop.transparent, offset: null });
+    for (const o of stop.offsets) flat.push({ color: stop.color, opacity: stop.opacity, transparent: stop.transparent, offset: o.unit === "%" ? o.value / 100 : (o.value * PX) / Math.max(1, length) });
+  }
+  if (flat[0]!.offset === null) flat[0]!.offset = 0;
+  if (flat[flat.length - 1]!.offset === null) flat[flat.length - 1]!.offset = 1;
+  for (let i = 0; i < flat.length; i += 1) {
+    if (flat[i]!.offset !== null) continue;
+    let a = i - 1; let b = i + 1;
+    while (flat[b]!.offset === null) b += 1;
+    const span = b - a; for (let k = i; k < b; k += 1) flat[k]!.offset = flat[a]!.offset! + (flat[b]!.offset! - flat[a]!.offset!) * ((k - a) / span);
+  }
+  let max = 0;
+  for (const stop of flat) { stop.offset = Math.max(max, stop.offset!); max = stop.offset; }
+  for (let i = 0; i < flat.length; i += 1) {
+    if (!flat[i]!.transparent) continue;
+    const neighbour = flat.slice(0, i).reverse().find((x) => !x.transparent) || flat.slice(i + 1).find((x) => !x.transparent);
+    if (neighbour) flat[i]!.color = neighbour.color;
+  }
+  return flat.map((stop) => `<stop offset="${Math.min(1, stop.offset!)}" stop-color="${stop.color}" stop-opacity="${stop.opacity}"/>`).join("");
+}
+// Gradients are laid out against the 1080x1920 card exactly like the browser does (farthest-corner radius, CSS gradient-line length),
+// so the share image has the same lighting as the post.
 function gradientSvg(value: string): { defs: string[]; paints: string[] } {
   const defs: string[] = []; const paints: string[] = [];
+  const W = WIDTH; const H = HEIGHT;
   splitCssLayers(value).forEach((layer, index) => {
     const match = layer.match(/^(radial-gradient|linear-gradient|repeating-linear-gradient)\((.*)\)$/i);
     if (!match) return;
     const kind = match[1]!.toLowerCase(); const args = splitGradientArgs(match[2]!);
-    let direction = "";
-    if (kind === "linear-gradient" || kind === "repeating-linear-gradient") {
-      if (/^(?:-?\d+(?:\.\d+)?deg|to\s+)/i.test(args[0] || "")) direction = args.shift() || "";
-    }
-    let radialPosition = "50% 50%";
-    if (kind === "radial-gradient" && /\bat\b/i.test(args[0] || "")) {
-      const first = args.shift() || "";
-      const position = first.match(/at\s+([\d.]+%|left|center|right)\s+([\d.]+%|top|center|bottom)/i);
-      if (position) {
-        const x = position[1]!.includes("%") ? position[1]! : ({ left: "0%", center: "50%", right: "100%" } as Record<string, string>)[position[1]!.toLowerCase()] || "50%";
-        const y = position[2]!.includes("%") ? position[2]! : ({ top: "0%", center: "50%", bottom: "100%" } as Record<string, string>)[position[2]!.toLowerCase()] || "50%";
-        radialPosition = `${x} ${y}`;
-      }
-    } else if (kind === "radial-gradient" && /^(?:circle|ellipse)\b/i.test(args[0] || "")) args.shift();
-    const stops = args.map(colorStop).filter((item): item is NonNullable<typeof item> => Boolean(item));
-    if (!stops.length) return;
-    const normalized = stops.map((stop, i) => ({ ...stop, offset: stop.offset ?? (stops.length < 2 ? 0 : (i / (stops.length - 1)) * 100) }));
     const id = `g${index}`;
-    const stopTags = normalized.map((stop) => `<stop offset="${stop.offset}%" stop-color="${stop.color}" stop-opacity="${stop.opacity}"/>`).join("");
+    const rect = `<rect x="${-CARD_OFFSET_X / CARD_SCALE - 2}" width="${W + (CARD_OFFSET_X / CARD_SCALE + 2) * 2}" height="${H}" fill="url(#${id})"/>`;
     if (kind === "radial-gradient") {
-      const [cx, cy] = radialPosition.split(" ");
-      defs.push(`<radialGradient id="${id}" cx="${cx}" cy="${cy}" r="78%">${stopTags}</radialGradient>`);
-      paints.push(`<rect width="${WIDTH}" height="${HEIGHT}" fill="url(#${id})"/>`);
-    } else if (kind === "repeating-linear-gradient") {
-      const angle = Number(direction.match(/-?\d+(?:\.\d+)?/)?.[0] || 45);
-      const color = normalized[1]?.color || normalized[0]!.color;
-      const opacity = normalized[1]?.opacity ?? normalized[0]!.opacity;
-      const spacing = Math.max(12, Math.min(44, (normalized[1]?.offset || 20) || 20));
-      defs.push(`<pattern id="${id}" width="${spacing}" height="${spacing}" patternUnits="userSpaceOnUse" patternTransform="rotate(${angle})"><path d="M0 0V${spacing}" stroke="${color}" stroke-opacity="${opacity * .3}" stroke-width="1.3"/></pattern>`);
-      paints.push(`<rect width="${WIDTH}" height="${HEIGHT}" fill="url(#${id})"/>`);
-    } else {
-      const deg = Number(direction.match(/-?\d+(?:\.\d+)?/)?.[0] || 180);
-      const radians = (deg - 90) * Math.PI / 180;
-      const dx = Math.cos(radians) * .5; const dy = Math.sin(radians) * .5;
-      const to = direction.toLowerCase().match(/to\s+(top|bottom|left|right)/)?.[1];
-      const vector = to === "top" ? [0, -1] : to === "bottom" ? [0, 1] : to === "left" ? [-1, 0] : to === "right" ? [1, 0] : [dx, dy];
-      defs.push(`<linearGradient id="${id}" x1="${50 - vector[0]! * 50}%" y1="${50 - vector[1]! * 50}%" x2="${50 + vector[0]! * 50}%" y2="${50 + vector[1]! * 50}%">${stopTags}</linearGradient>`);
-      paints.push(`<rect width="${WIDTH}" height="${HEIGHT}" fill="url(#${id})"/>`);
+      let shape: "circle" | "ellipse" = "ellipse"; let cx = W / 2; let cy = H / 2;
+      const first = args[0] || "";
+      if (/^(circle|ellipse)\b/i.test(first) || /\bat\b/i.test(first)) {
+        args.shift();
+        if (/^circle/i.test(first)) shape = "circle";
+        const position = first.match(/at\s+([\d.]+%|left|center|right)\s+([\d.]+%|top|center|bottom)/i);
+        if (position) {
+          const px = position[1]!.toLowerCase(); const py = position[2]!.toLowerCase();
+          cx = px.endsWith("%") ? (parseFloat(px) / 100) * W : px === "left" ? 0 : px === "right" ? W : W / 2;
+          cy = py.endsWith("%") ? (parseFloat(py) / 100) * H : py === "top" ? 0 : py === "bottom" ? H : H / 2;
+        }
+      }
+      const dx = Math.max(cx, W - cx); const dy = Math.max(cy, H - cy);
+      const rx = shape === "circle" ? Math.hypot(dx, dy) : dx * Math.SQRT2; const ry = shape === "circle" ? Math.hypot(dx, dy) : dy * Math.SQRT2;
+      const stops = stopsToSvg(args, rx); if (!stops) return;
+      defs.push(`<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(${cx} ${cy}) scale(${rx} ${ry})">${stops}</radialGradient>`);
+      paints.push(rect);
+      return;
     }
+    let deg = 180;
+    if (/^(?:-?\d+(?:\.\d+)?deg|to\s+)/i.test(args[0] || "")) {
+      const direction = args.shift() || "";
+      const to = direction.toLowerCase().match(/to\s+(top|bottom|left|right)(?:\s+(top|bottom|left|right))?/);
+      if (to) {
+        const key = [to[1], to[2]].filter(Boolean).sort().join(" ");
+        deg = ({ top: 0, right: 90, bottom: 180, left: 270, "right top": 45, "bottom right": 135, "bottom left": 225, "left top": 315 } as Record<string, number>)[key] ?? 180;
+      } else deg = Number(direction.match(/-?\d+(?:\.\d+)?/)?.[0] || 180);
+    }
+    const rad = (deg * Math.PI) / 180; const vx = Math.sin(rad); const vy = -Math.cos(rad);
+    const length = Math.abs(W * Math.sin(rad)) + Math.abs(H * Math.cos(rad));
+    const mx = W / 2; const my = H / 2;
+    if (kind === "repeating-linear-gradient") {
+      const parsed = args.map(parseStop).filter((item): item is NonNullable<typeof item> => Boolean(item));
+      const last = parsed[parsed.length - 1]; const period = Math.max(2, ((last?.offsets[last.offsets.length - 1]?.value) || 20) * PX);
+      const bands = parsed.flatMap((stop) => stop.offsets.length >= 2 && !stop.transparent && stop.opacity > 0 ? [{ from: stop.offsets[0]!.value * PX, to: stop.offsets[1]!.value * PX, color: stop.color, opacity: stop.opacity }] : []);
+      if (!bands.length) return;
+      const band = bands.map((b) => `<rect x="${b.from}" y="0" width="${Math.max(.8, b.to - b.from)}" height="${period}" fill="${b.color}" fill-opacity="${b.opacity}"/>`).join("");
+      defs.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" x="${mx - vx * length / 2}" y="${my - vy * length / 2}" width="${period}" height="${period}" patternTransform="rotate(${deg - 90} ${mx - vx * length / 2} ${my - vy * length / 2})">${band}</pattern>`);
+      paints.push(rect);
+      return;
+    }
+    const stops = stopsToSvg(args, length); if (!stops) return;
+    defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${mx - (vx * length) / 2}" y1="${my - (vy * length) / 2}" x2="${mx + (vx * length) / 2}" y2="${my + (vy * length) / 2}">${stops}</linearGradient>`);
+    paints.push(rect);
   });
   return { defs, paints };
 }
-function cardArt(art?: string, accent = "#d7b77d"): string {
+// In-app artwork drawn with the same geometry as the post card (IjamboBackgroundArt + the .ij-art CSS), in 390-wide card units.
+function cardArt(art: string | undefined, accent: string, backgroundId: string): string {
   const color = validColor(accent, "#d7b77d");
-  if (art === "glow") return `<g fill="none" stroke="${color}" stroke-opacity=".14" stroke-width="2"><circle cx="190" cy="220" r="225"/><circle cx="190" cy="220" r="185"/><circle cx="190" cy="220" r="145"/></g>`;
-  if (art === "frame") return `<rect x="48" y="48" width="984" height="1824" rx="26" fill="none" stroke="${color}" stroke-opacity=".55" stroke-width="2"/><path d="M540 105v74m-28-37h56m-28 37v38" stroke="${color}" stroke-width="3" stroke-linecap="round" opacity=".5"/>`;
-  if (art === "sunrise") return `<g transform="translate(0 570)"><circle cx="805" cy="565" r="84" fill="#ffe8b6" opacity=".62"/><path d="M0 960Q210 780 430 960T850 930T1080 900V1350H0Z" fill="#4b354f" opacity=".52"/><path d="M0 1080Q260 950 560 1080T1080 1040V1350H0Z" fill="#322b4c" opacity=".68"/></g>`;
-  if (art === "stars") return `<mask id="moonCut"><rect width="1080" height="1920" fill="#fff"/><circle cx="878" cy="166" r="76" fill="#000"/></mask><circle cx="850" cy="190" r="76" fill="#fff4d6" opacity=".9" mask="url(#moonCut)"/>${Array.from({ length: 48 }, (_, i) => `<circle cx="${(i * 137 + 41) % 1040 + 20}" cy="${(i * 83 + 35) % 1100 + 24}" r="${i % 4 === 0 ? 2.6 : 1.3}" fill="#fff3d2" opacity=".${i % 5 + 4}"/>`).join("")}`;
-  if (art === "rays") return `<g stroke="${color}" stroke-opacity=".18" stroke-width="4">${Array.from({ length: 23 }, (_, i) => `<path d="M540 400L${-320 + i * 105} 0"/>`).join("")}</g><path d="M540 280v178m-58-98h116" stroke="#ead7aa" stroke-width="14" stroke-linecap="round" opacity=".75"/>`;
-  if (art === "geometry") return `<g fill="none" stroke="${color}" stroke-opacity=".2" stroke-width="2"><circle cx="180" cy="260" r="120"/><circle cx="180" cy="260" r="76"/><path d="M760 100L1030 430H690Z M80 1500L360 1210L510 1610Z"/></g>`;
-  if (art === "bokeh") return Array.from({ length: 24 }, (_, i) => `<circle cx="${(i * 173 + 53) % 1080}" cy="${(i * 227 + 121) % 1920}" r="${18 + (i % 5) * 9}" fill="${color}" opacity=".${i % 3 + 1}"/>`).join("");
-  if (art === "cross") return `<path d="M540 210v280m-92-188h184" stroke="${color}" stroke-opacity=".24" stroke-width="18" stroke-linecap="round"/>`;
-  if (art === "olive") return `<g fill="none" stroke="${color}" stroke-opacity=".3" stroke-width="4"><g transform="translate(0 420)"><path d="M-20 1160Q220 920 360 760Q430 660 480 520"/><path d="M180 990q-10-110-115-120q-5 105 115 120Zm100-125q25-125 135-135q-5 115-135 135Zm80-105q-15-110-115-145q-12 105 115 145Z"/></g></g>`;
-  if (art === "grain") return Array.from({ length: 260 }, (_, i) => `<circle cx="${(i * 73 + 19) % 1080}" cy="${(i * 131 + 31) % 1920}" r=".8" fill="#fff" opacity=".09"/>`).join("");
+  const HP = HEIGHT / PX; // card height in CSS px
+  const seed = Number(backgroundId.slice(-3)) || 1;
+  const scene = (inner: string) => `<g transform="scale(${WIDTH / 390} ${HEIGHT / 800})">${inner}</g>`;
+  if (art === "glow") {
+    const ring = (cx: number, cy: number, r: number) => `<circle cx="${cx * PX}" cy="${cy * PX}" r="${r * PX}" fill="none" stroke="rgb(221,189,131)" stroke-opacity=".15" stroke-width="${PX}"/>`;
+    return `${ring(390 + 190 - 210, -90 + 210, 210)}${ring(-120 + 130, HP - 140 - 130, 130)}<text x="${22 * PX}" y="${(HP * .12 + 150 * .866) * PX}" font-family="Lora, serif" font-size="${150 * PX}" font-weight="600" fill="rgb(221,189,131)" fill-opacity=".17">\u201C</text>`;
+  }
+  if (art === "frame") {
+    const x = 22 * PX; const y = 70 * PX; const w = (390 - 78 - 22) * PX; const h = (HP - 70 - 215) * PX;
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${26 * PX}" fill="none" stroke="#a77935" stroke-opacity=".45" stroke-width="${1.5 * PX}"/><rect x="${x + 6 * PX}" y="${y + 6 * PX}" width="${w - 12 * PX}" height="${h - 12 * PX}" rx="${21 * PX}" fill="none" stroke="#a77935" stroke-opacity=".25" stroke-width="${PX}"/><g transform="translate(${x + 22 * PX} ${y + 26 * PX}) scale(${22 * PX / 26} ${30 * PX / 36})"><path d="M10 0h6v10h10v6H16v20h-6V16H0v-6h10z" fill="#a77935"/></g>`;
+  }
+  if (art === "sunrise") {
+    const k = Math.max(WIDTH / 390, HEIGHT / 800);
+    return `<g transform="translate(${(WIDTH - 390 * k) / 2} ${HEIGHT - 800 * k}) scale(${k})"><circle cx="195" cy="470" r="150" fill="#ffe3a6" opacity=".18"/><circle cx="195" cy="470" r="104" fill="#ffe3a6" opacity=".22"/><circle cx="195" cy="470" r="66" fill="#fff3cf" opacity=".96"/><path d="M-400 505 H0 Q90 445 190 495 T390 475 H790 V800 H-400z" fill="#6b2a45"/><path d="M-400 545 H0 Q110 495 220 540 T390 515 H790 V800 H-400z" fill="#4a1e2c"/><path d="M-400 595 H0 Q130 555 250 590 T390 575 H790 V800 H-400z" fill="#2a0f1b"/></g><linearGradient id="sunShade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${HEIGHT}"><stop offset="0" stop-color="#0a050a" stop-opacity=".45"/><stop offset=".25" stop-color="#0a050a" stop-opacity="0"/><stop offset=".38" stop-color="#0e060a" stop-opacity="0"/><stop offset=".82" stop-color="#0e060a" stop-opacity=".9"/></linearGradient><rect x="-400" width="${WIDTH + 800}" height="${HEIGHT}" fill="url(#sunShade)"/>`;
+  }
+  if (art === "stars") {
+    const stars: Array<[number, number, number, string]> = [[1.5, 12, 18, "#fff"], [1, 28, 8, "#fff"], [1.5, 44, 24, "#ffe9b8"], [1, 63, 14, "#fff"], [2, 82, 30, "#fff"], [1, 90, 10, "#fff"], [1, 20, 40, "#fff"], [1.5, 74, 46, "#ffe9b8"], [1, 8, 60, "#fff"], [1, 52, 52, "#fff"]];
+    const dots = stars.map(([size, x, y, c], i) => `<radialGradient id="st${i}" gradientUnits="userSpaceOnUse" cx="${x / 100 * WIDTH}" cy="${y / 100 * HEIGHT}" r="${size * PX}"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient><circle cx="${x / 100 * WIDTH}" cy="${y / 100 * HEIGHT}" r="${size * PX}" fill="url(#st${i})"/>`).join("");
+    const mx = (390 - 70 - 23) * PX; const my = (76 + 23) * PX; const mr = 23 * PX;
+    return `${dots}<defs><filter id="moonGlow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="${11 * PX}"/></filter><clipPath id="moonClip"><circle cx="${mx}" cy="${my}" r="${mr}"/></clipPath></defs><g opacity=".95"><circle cx="${mx}" cy="${my}" r="${mr + 4 * PX}" fill="rgb(255,236,190)" fill-opacity=".3" filter="url(#moonGlow)"/><circle cx="${mx}" cy="${my}" r="${mr}" fill="#ecd7a4"/><circle cx="${mx - 14 * PX}" cy="${my - 6 * PX}" r="${mr}" fill="#fff3cf" clip-path="url(#moonClip)"/></g>`;
+  }
+  if (art === "rays") {
+    const cx = WIDTH / 2; const cy = HEIGHT * .24; const R = 4000;
+    const profile = (t: number) => {
+      const stops: Array<[number, number]> = [[0, 0], [.08, 0], [.10, .1], [.12, .1], [.14, 0], [.24, 0], [.26, .08], [.28, .08], [.30, 0], [1, 0]];
+      for (let i = 1; i < stops.length; i += 1) if (t <= stops[i]![0]) { const [a, va] = stops[i - 1]!; const [b, vb] = stops[i]!; return b === a ? vb : va + (vb - va) * ((t - a) / (b - a)); }
+      return 0;
+    };
+    const wedges: string[] = [];
+    const step = .002;
+    for (let t = .08; t < .30; t += step) {
+      const alpha = profile(t + step / 2); if (alpha <= 0.002) continue;
+      const a1 = ((200 + t * 360) * Math.PI) / 180; const a2 = ((200 + (t + step) * 360 + .15) * Math.PI) / 180;
+      wedges.push(`<path d="M${cx} ${cy}L${cx + Math.sin(a1) * R} ${cy - Math.cos(a1) * R}L${cx + Math.sin(a2) * R} ${cy - Math.cos(a2) * R}Z" fill="rgb(221,189,131)" fill-opacity="${alpha}"/>`);
+    }
+    const top = HEIGHT * .15;
+    return `${wedges.join("")}<g opacity=".75" fill="#ddbd83"><rect x="${cx - 1.5 * PX}" y="${top}" width="${3 * PX}" height="${54 * PX}" rx="${2 * PX}"/><rect x="${cx - 1.5 * PX - 14 * PX}" y="${top + 14 * PX}" width="${31 * PX}" height="${3 * PX}" rx="${2 * PX}"/></g>`;
+  }
+  const a = validColor(accent, "#d7b77d");
+  if (art === "grain") return scene(`<defs><pattern id="gr" width="31" height="37" patternUnits="userSpaceOnUse"><circle cx="3" cy="7" r=".8" fill="#fff" opacity=".18"/><circle cx="18" cy="13" r=".65" fill="#fff" opacity=".15"/><circle cx="26" cy="31" r=".8" fill="#000" opacity=".12"/><circle cx="10" cy="28" r=".55" fill="#fff" opacity=".13"/></pattern></defs><rect x="-200" width="790" height="800" fill="url(#gr)"/>`);
+  if (art === "geometry") return scene(`<defs><pattern id="geo" width="76" height="76" patternUnits="userSpaceOnUse" patternTransform="rotate(${(seed * 17) % 90})"><path d="M38 0L76 38 38 76 0 38Z" fill="none" stroke="${a}" stroke-opacity=".16" stroke-width="1.1"/><circle cx="38" cy="38" r="3" fill="${a}" opacity=".15"/></pattern></defs><rect x="-200" width="790" height="800" fill="url(#geo)"/>`);
+  if (art === "bokeh") return scene(Array.from({ length: 19 }, (_, index) => { const x = (index * 83 + seed * 19) % 390; const y = (index * 137 + seed * 23) % 800; const radius = 7 + ((index * 11 + seed) % 20); return `<circle cx="${x}" cy="${y}" r="${radius}" fill="none" stroke="${a}" stroke-opacity="${.06 + (index % 4) * .025}" stroke-width="2"/>`; }).join(""));
+  if (art === "cross") return scene(`<path d="M195 240v260m-86-173h172" stroke="${a}" stroke-width="16" stroke-linecap="round" opacity=".11" fill="none"/><path d="M195 255v230m-72-158h144" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".12" fill="none"/>`);
+  if (art === "olive") return scene(`<g fill="none" stroke="${a}" stroke-opacity=".2" stroke-width="2"><path d="M-30 660Q110 570 190 405T420 110"/><path d="M35 625Q-4 568 20 530Q80 535 91 582Q70 616 35 625Z"/><path d="M87 570Q67 492 113 467Q174 490 154 541Q126 566 87 570Z"/><path d="M146 477Q132 398 180 378Q235 404 211 449Q181 477 146 477Z"/><path d="M218 373Q215 300 263 282Q310 316 282 353Q253 379 218 373Z"/><path d="M292 260Q307 193 355 190Q391 234 357 260Q325 276 292 260Z"/></g>`);
   return "";
 }
 function fontFamily(value?: string): string {
@@ -189,8 +272,8 @@ export function buildIjamboSvg(post: SharePost): string {
   const reference = post.reference && !hasReferenceLayer ? `<text x="540" y="1380" text-anchor="middle" fill="${accent}" font-family="Manrope, sans-serif" font-size="30" font-weight="700" letter-spacing="3">${xml(post.reference)}</text>` : "";
   const captionLines = wrapWords(hasCaptionLayer ? "" : (post.caption || "MEET ENIHAKOLE"), 54).slice(0, 2);
   const caption = captionLines.map((line, index) => `<tspan x="540" dy="${index ? 34 : 0}">${xml(line)}</tspan>`).join("");
-  const safeGradientPaints = [...gradient.paints].reverse().join("").replace(new RegExp(`height="${HEIGHT}"`, "g"), `height="${CANVAS_HEIGHT}"`);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${CANVAS_HEIGHT}" viewBox="0 0 ${WIDTH} ${CANVAS_HEIGHT}"><defs>${gradient.defs.join("")}<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient></defs><rect width="${WIDTH}" height="${CANVAS_HEIGHT}" fill="${fallback}"/>${safeGradientPaints}<rect width="${WIDTH}" height="${CANVAS_HEIGHT}" fill="url(#shade)"/><g transform="translate(${CARD_OFFSET_X} 0) scale(${CARD_SCALE})">${cardArt(background.definition.art, accent)}<rect x="34" y="34" width="1012" height="1852" rx="26" fill="none" stroke="${accent}" stroke-opacity=".24" stroke-width="1.5"/>${layers}${reference}<text x="540" y="1700" text-anchor="middle" fill="${textColor}" fill-opacity=".86" font-family="Manrope, sans-serif" font-size="26">${caption}</text><text x="540" y="1830" text-anchor="middle" fill="${textColor}" fill-opacity=".68" font-family="Manrope, sans-serif" font-size="20" letter-spacing="5">MEET ENIHAKOLE</text></g></svg>`;
+  const safeGradientPaints = [...gradient.paints].reverse().join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${CANVAS_HEIGHT}" viewBox="0 0 ${WIDTH} ${CANVAS_HEIGHT}"><defs>${gradient.defs.join("")}</defs><rect width="${WIDTH}" height="${CANVAS_HEIGHT}" fill="${fallback}"/><g transform="translate(${CARD_OFFSET_X} 0) scale(${CARD_SCALE})">${safeGradientPaints}${cardArt(background.definition.art, accent, background.id)}${layers}${reference}<text x="540" y="1700" text-anchor="middle" fill="${textColor}" fill-opacity=".86" font-family="Manrope, sans-serif" font-size="26">${caption}</text><text x="540" y="1830" text-anchor="middle" fill="${textColor}" fill-opacity=".68" font-family="Manrope, sans-serif" font-size="20" letter-spacing="5">MEET ENIHAKOLE</text></g></svg>`;
 }
 
 // Serverless hosts ship almost no fonts, so the card fonts travel with the function (see vercel.json includeFiles).

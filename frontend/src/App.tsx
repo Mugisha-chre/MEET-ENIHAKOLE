@@ -27,6 +27,7 @@ const IjamboPage = lazy(() => loadIjamboPage().then((module) => ({ default: modu
 // Fetch the Ijambo code in the background once the app is idle, so opening it is instant.
 if (typeof window !== "undefined") { const warmIjambo = () => { void loadIjamboPage(); }; const idle = (window as any).requestIdleCallback as undefined | ((cb: () => void, opts: { timeout: number }) => void); if (idle) idle(warmIjambo, { timeout: 4000 }); else setTimeout(warmIjambo, 2500); }
 import { askConfirm, waitForHistoryPop, type DialogRequest } from "./dialogs";
+import { unwindDialogHistory, useBackClose } from "./backClose";
 
 interface AppContextValue {
   user: User | null;
@@ -678,6 +679,7 @@ function ProfileMenu({ user, onSignOut, onChangeAccount, circle = false }: { use
   const dragStart = useRef<number | null>(null);
   const dragFrame = useRef(0);
   const close = useCallback(() => { setOpen(false); dragStart.current = null; }, []);
+  useBackClose(open, close);
   // While the sheet is open the page itself must not pull-to-refresh or scroll.
   useEffect(() => {
     if (!open) return;
@@ -784,20 +786,15 @@ function ProfileEditModal({ user, onClose, onUpdated }: { user: User; onClose: (
       </div>
       <p className="section-overline">YOUR ACCOUNT</p>
       <h2>Edit profile</h2>
-      <p className="modal-subtitle">Update the name and optional photo other participants see in prayers.</p>
       <div className="form-stack auth-email-form">
         <div className="guest-modal-fields auth-signup-fields profile-edit-fields profile-edit-mobile-fields">
-          <button type="button" className="profile-edit-field-row auth-field-wide" data-open-text-entry="profile-full-name-input" data-entry-title="Full name" data-entry-label="Full name" data-entry-description="This is the name other participants see in meetings and prayers." onClick={() => document.getElementById("profile-full-name-input")?.focus()}>
+          <button type="button" className="profile-edit-field-row auth-field-wide" data-open-text-entry="profile-full-name-input" data-entry-title="Full name" data-entry-label="Full name" data-entry-compact="true" onClick={() => document.getElementById("profile-full-name-input")?.focus()}>
             <span><small>Full name</small><b>{fullName || "Add your full name"}</b></span><ChevronRight size={19} aria-hidden="true"/>
           </button>
-          <input id="profile-full-name-input" className="text-entry-proxy" value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={80} autoComplete="name" aria-label="Full name" data-text-required="true" data-entry-title="Full name" data-entry-label="Full name" data-entry-description="This is the name other participants see in meetings and prayers."/>
-          <div className="profile-edit-field-row profile-edit-field-static auth-field-wide">
-            <span><small>Email address</small><b>{user.email}</b></span>
-          </div>
+          <input id="profile-full-name-input" className="text-entry-proxy" value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={80} autoComplete="name" aria-label="Full name" data-text-required="true" data-entry-title="Full name" data-entry-label="Full name" data-entry-compact="true"/>
         </div>
         <div className="guest-modal-fields auth-signup-fields profile-edit-desktop-fields">
           <label className="auth-field-wide"><span>Full name</span><input value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={80} required autoComplete="name" placeholder="Full name"/></label>
-          <label className="auth-field-wide"><span>Email address</span><input value={user.email} readOnly aria-readonly="true"/></label>
         </div>
         {error && <div className="inline-error" role="alert">{error}</div>}
         <div className="profile-edit-actions"><button type="button" className="button button-soft" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin"/> : <Check size={16}/>} Save profile</button></div>
@@ -1052,6 +1049,19 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   const holdTab = useSyncExternalStore(subscribeCreateHold, readCreateHold, readCreateHold);
   const active = holdTab ? "create" : (pendingActive ?? routeActive);
   const navigate = useNavigate();
+  // Phone Back closes the open side menu first (it never leaves the page while the menu is open).
+  useBackClose(mobileNavOpen, () => setMobileNavOpen(false));
+  // Tapping a menu link: let the menu's own history entry go away first, then navigate, so Back never returns to a stale open menu.
+  const onSidebarLinkCapture = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!mobileNavOpen || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    const link = (event.target as HTMLElement).closest("a[href]") as HTMLAnchorElement | null;
+    const href = link?.getAttribute("href");
+    if (!link || !href || !href.startsWith("/") || link.target === "_blank") return;
+    event.preventDefault();
+    const popped = waitForHistoryPop(600);
+    setMobileNavOpen(false);
+    void popped.then(() => startTransition(() => navigate(href)));
+  };
   // Bottom bar: highlight moves instantly, and the (heavier) page swap runs as a low-priority transition so the slide never stutters.
   const goTab = (event: ReactMouseEvent<HTMLAnchorElement>, to: string, key: string) => {
     event.currentTarget.blur();
@@ -1109,7 +1119,7 @@ function AppShell({ children, mobileNavOpen, setMobileNavOpen }: { children: Rea
   }, [mobileNavOpen, setMobileNavOpen]);
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
+      <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`} onClickCapture={onSidebarLinkCapture}>
         <Link className="brand-lockup" to="/" aria-label="MEET ENIHAKOLE home">
           <span className="brand-mark"><BrandLogo/></span>
           <span className="brand-words"><strong>MEET</strong><b>ENIHAKOLE</b><small>GATHER IN FAITH</small></span>
@@ -1977,69 +1987,6 @@ function ConfirmPrompt({ icon, title, message, confirmLabel, cancelLabel, onConf
 }
 
 /** Shown to everyone the moment the meeting is ended. */
-/** Removes every dialog/guard history entry in one jump, then runs `then` (used when leaving the room so Back never returns into it). */
-function unwindDialogHistory(then: () => void) {
-  const count = backCloseStack.length;
-  backCloseStack.length = 0;
-  if (count === 0) { then(); return; }
-  pendingBacks += 1;
-  afterBack.push(then);
-  window.history.go(-count);
-  // If the browser never reports the jump, continue anyway.
-  window.setTimeout(() => { if (afterBack.includes(then)) { pendingBacks = 0; afterBack.splice(0).forEach((run) => run()); } }, 1200);
-}
-
-/** Phone/browser Back closes the open dialog instead of leaving the page. Opening pushes one history entry; closing by any means removes it again. */
-const backCloseStack: string[] = [];
-// When one dialog closes and another opens in the same moment, the new entry waits until the old one has finished going back.
-let pendingBacks = 0;
-const afterBack: Array<() => void> = [];
-if (typeof window !== "undefined") {
-  window.addEventListener("popstate", () => {
-    if (pendingBacks <= 0) return;
-    pendingBacks -= 1;
-    if (pendingBacks === 0) window.setTimeout(() => afterBack.splice(0).forEach((run) => run()), 0);
-  });
-}
-function useBackClose(active: boolean, onClose: () => void, keep = false) {
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    if (!active) return;
-    const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    let pushed = false;
-    let cancelled = false;
-    const isOurs = () => (window.history.state as { __modal?: string } | null)?.__modal === id;
-    const onPop = () => {
-      // Only the top-most dialog reacts, and only once its own history entry has been popped.
-      if (!pushed || backCloseStack[backCloseStack.length - 1] !== id || isOurs()) return;
-      backCloseStack.pop(); pushed = false;
-      closeRef.current();
-      // A guard (the room) puts its entry back, so every further Back press is caught the same way.
-      if (keep) window.setTimeout(() => { if (!cancelled && !pushed) push(); }, 0);
-    };
-    // Deferred by a tick so React StrictMode's immediate re-mount does not leave a stray entry.
-    const push = () => {
-      if (cancelled) return;
-      try { window.history.pushState({ ...(window.history.state || {}), __modal: id }, ""); backCloseStack.push(id); pushed = true; } catch { /* History unavailable: Back simply behaves as before. */ }
-    };
-    const timer = window.setTimeout(() => { if (pendingBacks > 0) afterBack.push(push); else push(); }, 0);
-    window.addEventListener("popstate", onPop);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      window.removeEventListener("popstate", onPop);
-      if (!pushed) return;
-      const index = backCloseStack.lastIndexOf(id);
-      if (index < 0) return;
-      const wasTop = index === backCloseStack.length - 1;
-      if (index >= 0) backCloseStack.splice(index, 1);
-      // Closed with a button or by tapping outside: remove the extra entry so Back goes to the real previous page.
-      if (wasTop && isOurs()) { pendingBacks += 1; window.history.back(); }
-    };
-  }, [active]);
-}
-
 type TextEntryTarget = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
 interface TextEntryRequest {
   target: TextEntryTarget;
@@ -2059,6 +2006,8 @@ interface TextEntryRequest {
   min: string;
   max: string;
   required: boolean;
+  /** Only the Edit profile name field sets this: a lighter screen with a smaller Save button and a gap above the keyboard. */
+  compact?: boolean;
 }
 
 /**
@@ -2134,6 +2083,7 @@ function TextEntryManager() {
         min: isInput ? target.min : "",
         max: isInput ? target.max : "",
         required: isInput || isTextarea ? (target.required || target.getAttribute("data-text-required") === "true") : false,
+        compact: trigger?.dataset.entryCompact === "true" || target.getAttribute("data-entry-compact") === "true",
       });
     };
 
@@ -2277,9 +2227,10 @@ function TextEntryScreen({ request, onClose, onSave }: { request: TextEntryReque
     enterKeyHint: request.enterKeyHint as React.HTMLAttributes<HTMLInputElement>["enterKeyHint"],
     inputMode: request.inputMode as React.HTMLAttributes<HTMLInputElement>["inputMode"],
     autoFocus: true,
+    ...(request.compact ? { autoComplete: "off" } : {}),
   };
 
-  return <div ref={screenRef} className="text-entry-screen" role="dialog" aria-modal="true" aria-label={`Edit ${request.label}`}>
+  return <div ref={screenRef} className={`text-entry-screen ${request.compact ? "text-entry-compact" : ""}`} role="dialog" aria-modal="true" aria-label={`Edit ${request.label}`}>
     <form className="text-entry-form" onSubmit={save}>
       <header className="text-entry-header">
         <button type="button" className="text-entry-back" onClick={onClose} aria-label="Back"><ArrowLeft size={23}/></button>
@@ -2642,6 +2593,7 @@ const ReactionLayer = memo(function ReactionLayer() {
 // Anything a person can press: a tap on these must keep doing its own job and never toggle fullscreen.
 const INTERACTIVE_SELECTOR = ".screen-annotate-layer.is-drawing, .screen-annotate-toolbar, button, a, input, textarea, select, label, summary, [role='button'], [role='dialog'], [data-popover], .room-device-menu, .reaction-picker, .messages-modal-backdrop, .room-alert, .room-message-toast, .room-presence-stack, .modal-backdrop";
 const PARTICIPANTS_PER_SCREEN = 6;
+const PARTICIPANTS_WHILE_PRESENTING = 4;
 const REACTION_SET = ["🙏", "❤️", "👏", "🙌", "😊", "🎉", "✨", "💛", "🕊️", "👍", "😂", "🔥", "😍", "🤗", "🥳", "💪", "🤝", "😮", "😢", "💯"];
 
 // People we already know about before the room connects (from the join response and our own token), so names and photos are there from the first frame.
@@ -2691,9 +2643,11 @@ function DeviceIcons({ metadata }: { metadata?: string }) {
     ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#3ddc84" d="M6 9.5h12v8.2c0 .6-.5 1.1-1.1 1.1H15v2.4a1.2 1.2 0 0 1-2.4 0v-2.4h-1.2v2.4a1.2 1.2 0 0 1-2.4 0v-2.4H7.1c-.6 0-1.1-.5-1.1-1.1zM3.2 9.8a1.2 1.2 0 0 1 2.4 0v5.4a1.2 1.2 0 0 1-2.4 0zm15.2 0a1.2 1.2 0 0 1 2.4 0v5.4a1.2 1.2 0 0 1-2.4 0zM6.2 8.4a5.8 5.8 0 0 1 11.6 0zm3.1-2a.6.6 0 1 0 0 .1zm5.4 0a.6.6 0 1 0 0 .1z"/><path stroke="#3ddc84" strokeWidth="1" strokeLinecap="round" d="M8.4 3.2 7.4 1.6M15.6 3.2l1-1.6"/></svg>
     : os === "ios"
       ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="1.8" width="12" height="20.4" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8"/><rect x="9.5" y="3.6" width="5" height="1.6" rx=".8" fill="currentColor"/><circle cx="12" cy="19.3" r="1" fill="currentColor"/></svg>
-      : <Monitor size={15}/>;
+      : os === "windows"
+        ? <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="#00a4ef" d="M2 4.6 10.4 3.4v7.7H2zM11.6 3.2 22 1.7v9.4H11.6zM2 12.3h8.4V20L2 18.8zM11.6 12.3H22v9.4l-10.4-1.5z"/></svg>
+        : <Monitor size={15}/>;
   const brIcon = br === "chrome"
-    ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#ea4335" d="M12 2a10 10 0 0 1 8.7 5H12a5 5 0 0 0-4.3 2.5L3.3 7A10 10 0 0 1 12 2z"/><path fill="#34a853" d="M3.3 7l4.4 7.5A5 5 0 0 0 12 17l-4.3 7A10 10 0 0 1 3.3 7z" transform="translate(0 -2.4)"/><path fill="#fbbc05" d="M20.7 7A10 10 0 0 1 12 22l4.3-7.5A5 5 0 0 0 17 12a5 5 0 0 0-.7-2.5z"/><circle cx="12" cy="12" r="3.6" fill="#fff"/><circle cx="12" cy="12" r="2.7" fill="#4285f4"/></svg>
+    ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#ea4335" d="M12 12 2.474 6.5A11 11 0 0 1 21.526 6.5Z"/><path fill="#fbbc05" d="M12 12 21.526 6.5A11 11 0 0 1 12 23Z"/><path fill="#34a853" d="M12 12 12 23A11 11 0 0 1 2.474 6.5Z"/><circle cx="12" cy="12" r="5" fill="#fff"/><circle cx="12" cy="12" r="3.8" fill="#4285f4"/></svg>
     : br === "safari"
       ? <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1d9bf0"/><path d="M16.8 7.2 13.4 13.4 7.2 16.8l3.4-6.2z" fill="#fff"/><path d="M16.8 7.2 13.4 13.4l-2.8-2.8z" fill="#ff3b30"/></svg>
       : br === "edge"
@@ -4476,6 +4430,8 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
           name: message.senderName || sender.name || "Participant",
           picture: participantPicture(sender.metadata, sender.identity),
         };
+        // The receiver hears the same soft chime as for room chat, whether or not the private chat is open.
+        playMessageTone();
         setRecentConversations((current) => [
           { userId: contact.userId, name: contact.name, picture: contact.picture, lastMessage: message.message, createdAt: message.createdAt },
           ...current.filter((item) => item.userId !== contact.userId),
@@ -5656,9 +5612,10 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     if (spotlightIdentity && !participants.some((participant) => participant.identity === spotlightIdentity)) setSpotlightIdentity(null);
   }, [participants, spotlightIdentity, link.hold, link.stale, room]);
   const localSlot = orderedParticipants.findIndex((participant) => participant.isLocal);
-  if (localSlot >= PARTICIPANTS_PER_SCREEN && orderedParticipants[0]?.identity !== spotlightIdentity) {
+  const perScreen = screenShare || bibleVerse ? PARTICIPANTS_WHILE_PRESENTING : PARTICIPANTS_PER_SCREEN;
+  if (localSlot >= perScreen && orderedParticipants[0]?.identity !== spotlightIdentity) {
     const [self] = orderedParticipants.splice(localSlot, 1);
-    orderedParticipants.splice(PARTICIPANTS_PER_SCREEN - 1, 0, self);
+    orderedParticipants.splice(perScreen - 1, 0, self);
   }
   const tracksByIdentity = new Map(trackRefs.map((trackRef) => [trackRef.participant.identity, trackRef]));
   const visualParticipants = orderedParticipants.map((participant) => ({ participant, trackRef: tracksByIdentity.get(participant.identity) })).filter((item) => item.trackRef);
@@ -5682,9 +5639,10 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
     stageItems = [...rosterRef.current.map((entry): StageEntry => live.get(entry.identity) ?? { ghost: entry }), ...visualParticipants.filter((item) => !known.has(item.participant.identity))];
   }
   const peopleCount = holdRoster ? Math.max(participants.length, stageItems.length) : participants.length;
-  const pages = Math.max(1, Math.ceil(stageItems.length / PARTICIPANTS_PER_SCREEN));
+  // While a screen is shared or a Bible verse is displayed, only four people are shown at a time (the layout follows how many are on this page: 1, 2, 3 or 4 cards).
+  const pages = Math.max(1, Math.ceil(stageItems.length / perScreen));
   const currentPage = Math.min(page, pages - 1);
-  const visibleParticipants = stageItems.slice(currentPage * PARTICIPANTS_PER_SCREEN, currentPage * PARTICIPANTS_PER_SCREEN + PARTICIPANTS_PER_SCREEN);
+  const visibleParticipants = stageItems.slice(currentPage * perScreen, currentPage * perScreen + perScreen);
 
   const goToPage = (target: number) => {
     const next = Math.max(0, Math.min(pages - 1, target));
@@ -5799,7 +5757,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
           })}
         </div>
         <ReactionLayer/>
-        {pages > 1 && !screenShare && <ParticipantDots pages={pages} current={currentPage} onSelect={goToPage}/> }
+        {pages > 1 && <ParticipantDots pages={pages} current={currentPage} onSelect={goToPage}/> }
       </div>
       <div id="room-call-controls" className={`room-control-dock rd-dock ${controlsVisible ? "dock-open" : "dock-hidden"}`} ref={dockRef} aria-hidden={!controlsVisible}>
         <RdCarousel
@@ -6279,6 +6237,7 @@ function useFloatingPopover(open: boolean, wrapRef: RefObject<HTMLElement | null
 }
 function DurationPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
+  useBackClose(open, () => setOpen(false));
   const wrapRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const floating = useFloatingPopover(open, wrapRef, popRef, "left", true);
@@ -6287,6 +6246,7 @@ function DurationPicker({ value, onChange }: { value: string; onChange: (value: 
 }
 function TimePicker({ value, datePart, onChange, allowPast = false }: { value: string; datePart: string; onChange: (value: string) => void; allowPast?: boolean }) {
   const [open, setOpen] = useState(false);
+  useBackClose(open, () => setOpen(false));
   const hourRef = useRef<HTMLDivElement>(null);
   const minuteRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -6316,6 +6276,7 @@ function CustomDateTimePicker({ value, onChange, allowPast = false }: { value: s
   const timePart = value.slice(11, 16) || "12:00";
   const selectedDate = new Date(`${datePart || localDateTimeValue(new Date()).slice(0, 10)}T12:00:00`);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  useBackClose(calendarOpen, () => setCalendarOpen(false));
   const calendarWrapRef = useRef<HTMLDivElement>(null);
   const calendarPopRef = useRef<HTMLDivElement>(null);
   const calendarFloating = useFloatingPopover(calendarOpen, calendarWrapRef, calendarPopRef, "left");
@@ -6625,14 +6586,16 @@ function ToastHost() {
     window.addEventListener("meet-tip", onTip);
     return () => { window.clearTimeout(timer); window.removeEventListener("meet-tip", onTip); };
   }, []);
-  const [toast, setToast] = useState<{ message: string; action?: string; shareUrl?: string } | null>(null);
+  const [toast, setToast] = useState<{ message: string; action?: string; shareUrl?: string; loading?: boolean } | null>(null);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   useEffect(() => {
     let expiry = 0;
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ message: string; action?: string; shareUrl?: string }>).detail;
+      const detail = (event as CustomEvent<{ message: string; action?: string; shareUrl?: string; loading?: boolean }>).detail;
       setToast(detail);
       window.clearTimeout(expiry);
+      // A "loading" toast (spinner) stays until the next toast replaces it.
+      if (detail.loading) return;
       expiry = window.setTimeout(() => setToast((current) => current === detail ? null : current), 4200);
     };
     const updateTarget = () => {
@@ -6654,7 +6617,7 @@ function ToastHost() {
   const tipNode = tip && portalTarget ? createPortal(<div className="global-tip-lane" key={tip.id}><div className="room-tip global-tip" role="status"><span className="room-tip-icon"><Lightbulb size={16}/></span><span className="room-tip-body"><span className="room-tip-text">{tip.message}</span></span><button type="button" className="room-tip-close" onClick={() => setTip(null)} aria-label="Dismiss tip"><X size={14}/></button></div></div>, portalTarget) : null;
   if ((!toast || !portalTarget) && !tipNode) return null;
   if (!toast || !portalTarget) return tipNode;
-  return <>{tipNode}{createPortal(<div className="toast-message" role="status"><span className="toast-check"><Check size={15}/></span><span>{toast.message}</span>{toast.action && toast.shareUrl && <button onClick={() => void navigator.clipboard.writeText(toast.shareUrl!)}>{toast.action}</button>}<button className="toast-close" onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button></div>, portalTarget)}</>;
+  return <>{tipNode}{createPortal(<div className="toast-message" role="status"><span className="toast-check">{toast.loading ? <LoaderCircle size={15} className="spin"/> : <Check size={15}/>}</span><span>{toast.message}</span>{toast.action && toast.shareUrl && <button onClick={() => void navigator.clipboard.writeText(toast.shareUrl!)}>{toast.action}</button>}{!toast.loading && <button className="toast-close" onClick={() => setToast(null)} aria-label="Dismiss"><X size={14}/></button>}</div>, portalTarget)}</>;
 }
 
 

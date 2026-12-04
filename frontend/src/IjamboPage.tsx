@@ -556,6 +556,8 @@ function IjamboPageInner() {
   const editPost = useCallback((post: IjamboPost) => setEditingPost(post), []);
   const deletePost = useCallback(async (post: IjamboPost) => {
     if (!(await askConfirm("Delete this Ijambo post? This also removes its likes.", { title: "Delete this Ijambo post?", confirmLabel: "Yes, delete", cancelLabel: "Cancel", tone: "danger" }))) return;
+    // The "Deleting…" toast (with a spinner) stays on screen until the post is really gone; then "Ijambo post deleted." replaces it.
+    window.dispatchEvent(new CustomEvent("meet-toast", { detail: { message: "Deleting Ijambo post…", loading: true } }));
     try {
       await api.ijamboDeletePost(post.id);
       setPosts((current) => current.filter((item) => item.id !== post.id));

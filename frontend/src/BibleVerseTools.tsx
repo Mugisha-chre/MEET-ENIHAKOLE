@@ -4,6 +4,7 @@ import { RoomEvent } from "livekit-client";
 import { BookOpen, LoaderCircle, Plus, Send, X } from "lucide-react";
 import { api } from "./api";
 import type { Meeting } from "./types";
+import { useBackClose } from "./backClose";
 
 type Verse = { id: string; reference: string; text: string; createdBy?: string; createdByName?: string; createdAt?: string };
 type Presenter = { userId: string; email: string; displayName: string };
@@ -19,6 +20,7 @@ function broadcastVerse(room: ReturnType<typeof useRoomContext>, verse: Verse | 
 
 export function BibleVersePreparation({ meeting, canManage }: { meeting: Meeting; canManage: boolean }) {
   const [open, setOpen] = useState(false);
+  useBackClose(open, () => setOpen(false));
   const [state, setState] = useState<BibleState>(emptyBible);
   const [reference, setReference] = useState("");
   const [text, setText] = useState("");
@@ -75,6 +77,7 @@ export function BibleVerseLiveTools({ slug, role, canAdmin = false, onActive, on
   const room = useRoomContext();
   const [state, setState] = useState<BibleState>(emptyBible);
   const [open, setOpen] = useState(false);
+  useBackClose(open, () => setOpen(false));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [instantRef, setInstantRef] = useState("");

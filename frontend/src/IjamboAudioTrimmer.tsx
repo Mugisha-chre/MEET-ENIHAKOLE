@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Check, ChevronDown, Music2, Pause, Play, RectangleHorizontal, SquareSlash, StickyNote, Trash2 } from "lucide-react";
 import { IjamboBackgroundArt } from "./IjamboBackgroundArt";
+import { useBackClose } from "./backClose";
 import type { IjamboEditorDraft } from "./ijamboStudioTypes";
 
 type Props = {
@@ -39,7 +40,7 @@ export default function IjamboAudioTrimmer({ draft, backgroundCss, maxClipSecond
         const isShape = layer.type === "circle" || layer.type === "rectangle" || layer.type === "square";
         const shapeStyle: React.CSSProperties = isShape ? { width: `${layer.shapeWidth || (layer.type === "rectangle" ? 46 : 22)}%`, height: layer.type === "circle" || layer.type === "square" ? "auto" : `${layer.shapeHeight || 15}%`, aspectRatio: layer.type === "circle" || layer.type === "square" ? "1 / 1" : undefined, backgroundColor: layer.style.color, opacity: layer.shapeOpacity ?? .24, borderRadius: layer.type === "circle" ? "50%" : layer.type === "square" ? "8%" : "9px" } : {};
         return <span key={layer.id} className={isShape ? `ij-trim-shape is-${layer.type}` : ""} style={{ left: `${layer.x}%`, top: `${layer.y}%`, color: layer.style.color, fontFamily: layer.style.fontFamily, fontSize: `${layer.style.fontSize}cqw`, fontWeight: layer.style.weight as React.CSSProperties["fontWeight"], textAlign: layer.style.align, transform: `translate(-50%,-50%) scale(${layer.scale}) rotate(${layer.rotation}deg)`, ...shapeStyle }}>{isShape ? null : layer.text}</span>;
-      })}{draft.reference && !draft.layers.some((layer) => layer.source === "reference") && <i className="ij-trim-ref">{draft.reference}</i>}{audio && draft.audioDisplay !== "none" && <em className={`ij-trim-chip is-static ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`}>{draft.audioDisplay === "sticker" && audio.coverUrl ? <img className="ij-chip-cover" src={audio.coverUrl} alt="" draggable={false}/> : null}<span className="ij-mini-eq"><i/><i/><i/></span><span>{audio.title}</span>{draft.audioDisplay === "sticker" ? <small>{audio.artist}</small> : null}</em>}
+      })}{draft.reference && !draft.layers.some((layer) => layer.source === "reference") && <i className="ij-trim-ref">{draft.reference}</i>}{audio && draft.audioDisplay !== "none" && <em className={`ij-trim-chip is-static ${draft.audioDisplay === "sticker" ? "is-sticker" : ""}`}>{draft.audioDisplay === "sticker" && audio.coverUrl ? <img className="ij-chip-cover" src={audio.coverUrl} alt="" draggable={false}/> : null}<span className="ij-mini-eq"><i/><i/><i/></span>{draft.audioDisplay === "sticker" ? <span className="ij-chip-text"><b>{audio.title}</b><small>{audio.artist}</small></span> : <span>{audio.title}</span>}</em>}
         <div className="ij-trim-dim" aria-hidden="true"/>
         <div className="ij-trim-mode-label" key={labelTick} aria-live="polite">{activeMode.label}</div>
         <div className="ij-trim-modes" role="radiogroup" aria-label="How the music shows on your card">{modes.map((mode) => <button key={mode.id} type="button" role="radio" aria-checked={draft.audioDisplay === mode.id} aria-label={mode.label} title={mode.label} className={draft.audioDisplay === mode.id ? "is-active" : ""} onClick={() => chooseMode(mode.id)}>{mode.icon}</button>)}</div>
@@ -57,6 +58,7 @@ export default function IjamboAudioTrimmer({ draft, backgroundCss, maxClipSecond
 /** App-styled replacement for the browser's <select>: a pill that opens a scrolling list with every single second. */
 function DurationPicker({ value, options, onChange }: { value: number; options: number[]; onChange: (value: number) => void }) {
   const [open, setOpen] = useState(false);
+  useBackClose(open, () => setOpen(false));
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const list = options.includes(value) ? options : [...options, value].sort((a, b) => a - b);

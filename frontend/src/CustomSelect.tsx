@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { useBackClose } from "./backClose";
 import { Check, ChevronDown } from "lucide-react";
 
 export type SelectOption = { value: string; label: string };
@@ -17,6 +18,7 @@ export function CustomSelect({ value, onChange, options, ariaLabel, className = 
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  useBackClose(open, () => setOpen(false));
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({ visibility: "hidden" });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);

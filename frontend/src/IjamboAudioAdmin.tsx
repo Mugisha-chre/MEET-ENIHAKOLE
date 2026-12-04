@@ -4,6 +4,7 @@ import { AudioLines, LoaderCircle, Pause, Play, UploadCloud, X } from "lucide-re
 import { api } from "./api";
 import { ijamboAudioEngine, type IjamboAudioStatus } from "./ijamboAudioEngine";
 import { askConfirm } from "./dialogs";
+import { useBackClose } from "./backClose";
 
 type Track = { id: string; title: string; artist: string; tags: string[]; genre?: string; moods?: string[]; isFeatured?: boolean; featuredOrder?: number; suggestedStart?: number; coverUrl: string; audioUrl: string; duration: number; usageCount: number; active: boolean; deleted: boolean };
 function formatDuration(seconds: number) { const value = Math.max(0, Math.floor(seconds || 0)); return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`; }
@@ -60,6 +61,7 @@ export function IjamboAudioAdmin() {
   const [isFeatured, setIsFeatured] = useState(false); const [featuredOrder, setFeaturedOrder] = useState("0"); const [suggestedStart, setSuggestedStart] = useState("0");
   const [files, setFiles] = useState<File[]>([]); const [coverFile, setCoverFile] = useState<File | null>(null); const [busy, setBusy] = useState(""); const [progress, setProgress] = useState(""); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<{ track: Track; title: string; artist: string; tags: string; coverUrl: string; genre: string; moods: string; start: string; featured: boolean; order: string } | null>(null);
+  useBackClose(Boolean(editing), () => { if (!busy || busy !== editing?.track.id) setEditing(null); });
   const [previewId, setPreviewId] = useState(""); const [audioStatus, setAudioStatus] = useState<IjamboAudioStatus>({ playing: false, blocked: false, currentTime: 0, url: "" });
   const load = useCallback(async () => { try { const result = await api.adminIjamboAudio(); setTracks(result.tracks || []); setError(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load the audio library."); } }, []);
   useEffect(() => { void load(); }, [load]);
