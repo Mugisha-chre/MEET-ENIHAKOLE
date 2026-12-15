@@ -47,7 +47,7 @@ export default async function handler(req: Request, res: Response) {
     return;
   }
 
-  const configuredApiUrl = (process.env.BACKEND_API_URL || (process.env.VITE_API_URL?.startsWith("/") ? "" : process.env.VITE_API_URL) || process.env.API_PUBLIC_URL || "https://meet-enihakole-api.onrender.com").trim().replace(/\/+$/, "");
+  const configuredApiUrl = (process.env.BACKEND_API_URL || (process.env.VITE_API_URL?.startsWith("/") ? "" : process.env.VITE_API_URL) || process.env.API_PUBLIC_URL || "https://meet-enihakole.onrender.com").trim().replace(/\/+$/, "");
   const apiUrl = configuredApiUrl
     ? (configuredApiUrl.endsWith("/api") ? configuredApiUrl : `${configuredApiUrl}/api`)
     : "";

@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/backend/:path*",
-      "destination": "https://meet-enihakole-api.onrender.com/:path*"
+      "destination": "https://meet-enihakole.onrender.com/:path*"
     },
     {
       "source": "/share/ijambo/:id",

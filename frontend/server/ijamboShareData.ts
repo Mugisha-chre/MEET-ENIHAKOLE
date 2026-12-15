@@ -20,7 +20,7 @@ export async function fetchIjamboSharePost(id: string, requestHost?: string): Pr
   // These preview functions run on Vercel, not on the Render API service. Use the known
   // production API as a fallback so a missing Vercel env var cannot make crawlers fall
   // through to index.html's generic Meet Enihakole metadata.
-  const configuredApiUrl = (process.env.BACKEND_API_URL || process.env.API_PUBLIC_URL || "https://meet-enihakole-api.onrender.com/api")
+  const configuredApiUrl = (process.env.BACKEND_API_URL || process.env.API_PUBLIC_URL || "https://meet-enihakole.onrender.com/api")
     .trim().replace(/\/+$/, "");
   const normalizedApiUrl = configuredApiUrl.endsWith("/api") ? configuredApiUrl : `${configuredApiUrl}/api`;
   let parsedApiUrl: URL;
