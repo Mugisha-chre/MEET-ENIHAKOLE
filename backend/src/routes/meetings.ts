@@ -44,7 +44,7 @@ const privateMessageSchema = z.object({
 });
 const bibleVerseSchema = z.object({ id: z.string().trim().max(64).optional(), reference: z.string().trim().min(1).max(120), text: z.string().trim().min(1).max(4000) });
 const bibleUpdateSchema = z.object({ verses: z.array(bibleVerseSchema).max(60).optional(), songs: z.array(bibleVerseSchema).max(60).optional() }).refine((value) => value.verses !== undefined || value.songs !== undefined);
-const biblePermissionSchema = z.object({ email: z.string().trim().email().max(254), allowed: z.boolean() });
+const biblePermissionSchema = z.object({ email: z.string().trim().email().max(254).optional(), userId: z.string().trim().min(1).max(100).optional(), allowed: z.boolean() }).refine((value) => Boolean(value.email || value.userId));
 const bibleDisplaySchema = z.object({ verseId: z.string().trim().max(64).nullable().optional(), kind: z.enum(["bible", "song"]).optional(), custom: z.object({ id: z.string().trim().max(64).optional(), reference: z.string().trim().max(120).optional().default(""), text: z.string().trim().min(1).max(4000) }).optional() });
 // The currently displayed scripture/song as the client sees it (the kind tells the room which stage to draw).
 const activeBibleItem = (data: any) => {
@@ -980,7 +980,7 @@ router.get("/:slug/bible", requireAuth, async (req, res) => {
     if (!canManage && !isKnownParticipant && !req.auth!.isGuest) return res.status(403).json({ error: "Only meeting participants or authorized meeting creators can view the prepared Bible verses." });
     const data = await MeetingBible.findOne({ meeting: meeting._id }).lean();
     const isPresenter = Boolean(data?.presenters?.some((person: any) => person.userId === req.auth!.userId));
-    return res.json({ verses: data?.verses || [], songs: data?.songs || [], presenters: canManage ? data?.presenters || [] : [], activeVerse: activeBibleItem(data), isHost, isPresenter, canManage });
+    return res.json({ verses: data?.verses || [], songs: data?.songs || [], presenters: data?.presenters || [], activeVerse: activeBibleItem(data), isHost, isPresenter, canManage });
   } catch (error) {
     console.error("[meetings/bible/get] failed", error);
     return res.status(500).json({ error: "Could not load the prepared Bible verses." });
@@ -1024,8 +1024,9 @@ router.patch("/:slug/bible/permission", requireRegisteredAuth, requireAuth, asyn
     const manager = isHost ? null : await User.findById(req.auth!.userId).select("canCreateMeetings platformRole email").lean();
     const canManage = isHost || Boolean(manager?.canCreateMeetings) || Boolean(manager?.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(manager.email || ""));
     if (!canManage) return res.status(403).json({ error: "Only the host or an authorized meeting creator can grant Bible presentation permission." });
-    const email = parsed.data.email.toLowerCase();
-    const person = await User.findOne({ email }).select("_id email displayName accountStatus").lean();
+    const person = parsed.data.userId
+      ? await User.findById(parsed.data.userId).select("_id email displayName accountStatus").lean()
+      : await User.findOne({ email: parsed.data.email!.toLowerCase() }).select("_id email displayName accountStatus").lean();
     if (!person || person.accountStatus === "suspended") return res.status(404).json({ error: "No active account was found for that email." });
     const entry = { userId: String(person._id), email: person.email, displayName: person.displayName };
     if (parsed.data.allowed) {
