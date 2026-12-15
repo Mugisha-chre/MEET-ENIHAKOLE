@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/backend/:path*",
+      "destination": "https://meet-enihakole-api.onrender.com/:path*"
+    },
+    {
       "source": "/share/ijambo/:id",
       "destination": "/api/ijambo/:id?via=share"
     },

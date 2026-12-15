@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AudioLines, CalendarCheck, CalendarX, Clock3, Headphones, LoaderCircle, Pause, Play, ShieldCheck, Volume2 } from "lucide-react";
 import { io, type Socket } from "socket.io-client";
-import { api, getAuthToken, getSocketOrigin } from "./api";
+import { api, getAuthToken, getSocketOrigin, getSocketPath, getSocketTransports } from "./api";
 import { ProfilePhoto } from "./google";
 import { CustomSelect, type SelectOption } from "./CustomSelect";
 import { patchCache, readCache, writeCache } from "./cache";
@@ -203,7 +203,7 @@ export function RecordingsPage() {
     let debounce = 0;
     const refetch = () => { window.clearTimeout(debounce); debounce = window.setTimeout(() => void load(), 250); };
     try {
-      socket = io(getSocketOrigin(), { path: "/socket.io", transports: ["websocket", "polling"], reconnectionDelayMax: 10_000 });
+      socket = io(getSocketOrigin(), { path: getSocketPath(), transports: getSocketTransports(), reconnectionDelayMax: 10_000 });
       socket.on("recordings:changed", refetch);
       socket.on("connect", refetch);
     } catch { /* The slow background check below still keeps the list current. */ }

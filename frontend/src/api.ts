@@ -7,7 +7,16 @@ const GUEST_PROFILE_KEY = "meet-enihakole-guest-profile";
 
 /** Origin of the API host (without /api), used for the realtime socket. */
 export function getSocketOrigin(): string {
+  // When the API is reached through the Vercel proxy (VITE_API_URL=/backend/api) the socket stays on the same origin too.
+  if (API_BASE.startsWith("/")) return window.location.origin;
   return API_BASE.replace(/\/api$/, "");
+}
+export function getSocketPath(): string {
+  return API_BASE.startsWith("/") ? `${API_BASE.replace(/\/api$/, "")}/socket.io` : "/socket.io";
+}
+/** Vercel proxies cannot upgrade to WebSocket, so proxied mode uses long-polling only. */
+export function getSocketTransports(): ("websocket" | "polling")[] {
+  return API_BASE.startsWith("/") ? ["polling"] : ["websocket", "polling"];
 }
 
 export function getAuthToken(): string | null {

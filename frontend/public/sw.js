@@ -22,7 +22,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // API / LiveKit / fonts: go straight to network
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/share/")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/share/") || url.pathname.startsWith("/backend/")) return;
 
   // Page navigations: network first, offline page when the network is unavailable.
   if (req.mode === "navigate") {
