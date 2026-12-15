@@ -17,6 +17,8 @@ const meetingBibleSchema = new mongoose.Schema({
   meeting: { type: mongoose.Schema.Types.ObjectId, ref: "Meeting", required: true, unique: true, index: true },
   meetingSlug: { type: String, required: true, unique: true, index: true },
   verses: { type: [verseSchema], default: [] },
+  songs: { type: [verseSchema], default: [] },
+  activeKind: { type: String, enum: ["bible", "song"], default: "bible" },
   presenters: { type: [presenterSchema], default: [] },
   activeVerseId: { type: String, default: null },
   activeCustom: { type: new mongoose.Schema({ reference: { type: String, maxlength: 120 }, text: { type: String, maxlength: 4000 } }, { _id: false }), default: null },

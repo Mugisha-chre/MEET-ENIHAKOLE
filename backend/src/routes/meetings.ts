@@ -43,9 +43,17 @@ const privateMessageSchema = z.object({
   message: z.string().trim().min(1).max(2000),
 });
 const bibleVerseSchema = z.object({ id: z.string().trim().max(64).optional(), reference: z.string().trim().min(1).max(120), text: z.string().trim().min(1).max(4000) });
-const bibleUpdateSchema = z.object({ verses: z.array(bibleVerseSchema).max(60) });
+const bibleUpdateSchema = z.object({ verses: z.array(bibleVerseSchema).max(60).optional(), songs: z.array(bibleVerseSchema).max(60).optional() }).refine((value) => value.verses !== undefined || value.songs !== undefined);
 const biblePermissionSchema = z.object({ email: z.string().trim().email().max(254), allowed: z.boolean() });
-const bibleDisplaySchema = z.object({ verseId: z.string().trim().max(64).nullable().optional(), custom: z.object({ reference: z.string().trim().max(120).optional().default(""), text: z.string().trim().min(1).max(4000) }).optional() });
+const bibleDisplaySchema = z.object({ verseId: z.string().trim().max(64).nullable().optional(), kind: z.enum(["bible", "song"]).optional(), custom: z.object({ id: z.string().trim().max(64).optional(), reference: z.string().trim().max(120).optional().default(""), text: z.string().trim().min(1).max(4000) }).optional() });
+// The currently displayed scripture/song as the client sees it (the kind tells the room which stage to draw).
+const activeBibleItem = (data: any) => {
+  if (!data) return null;
+  const kind = data.activeKind === "song" ? "song" : "bible";
+  if (data.activeVerseId === "__custom" && data.activeCustom) return { id: "__custom", kind, reference: data.activeCustom.reference || "", text: data.activeCustom.text };
+  const found = (kind === "song" ? data.songs : data.verses)?.find((item: any) => item.id === data.activeVerseId);
+  return found ? { id: found.id, kind, reference: found.reference, text: found.text } : null;
+};
 const meetingNotesSchema = z.object({
   title: z.string().trim().min(1).max(120).default("Meeting notes"),
   contentHtml: z.string().max(50000),
@@ -972,7 +980,7 @@ router.get("/:slug/bible", requireAuth, async (req, res) => {
     if (!canManage && !isKnownParticipant && !req.auth!.isGuest) return res.status(403).json({ error: "Only meeting participants or authorized meeting creators can view the prepared Bible verses." });
     const data = await MeetingBible.findOne({ meeting: meeting._id }).lean();
     const isPresenter = Boolean(data?.presenters?.some((person: any) => person.userId === req.auth!.userId));
-    return res.json({ verses: data?.verses || [], presenters: canManage ? data?.presenters || [] : [], activeVerse: data?.activeVerseId === "__custom" && (data as any).activeCustom ? { id: "__custom", ...(data as any).activeCustom } : data?.verses?.find((verse: any) => verse.id === data.activeVerseId) || null, isHost, isPresenter, canManage });
+    return res.json({ verses: data?.verses || [], songs: data?.songs || [], presenters: canManage ? data?.presenters || [] : [], activeVerse: activeBibleItem(data), isHost, isPresenter, canManage });
   } catch (error) {
     console.error("[meetings/bible/get] failed", error);
     return res.status(500).json({ error: "Could not load the prepared Bible verses." });
@@ -988,11 +996,18 @@ router.put("/:slug/bible", requireRegisteredAuth, requireAuth, async (req, res) 
     const creator = await User.findById(req.auth!.userId).select("canCreateMeetings platformRole email").lean();
     const admin = Boolean(creator?.platformRole === "system_admin" && isAllowlistedSystemAdminEmail(creator.email || ""));
     if (String(meeting.owner) !== req.auth!.userId && !creator?.canCreateMeetings && !admin) return res.status(403).json({ error: "Only the host or an authorized meeting creator can prepare Bible verses." });
-    const verses = parsed.data.verses.map((verse) => ({ id: verse.id || crypto.randomUUID(), reference: verse.reference.trim(), text: verse.text.trim(), createdBy: req.auth!.userId, createdByName: req.auth!.displayName.slice(0, 80), createdAt: new Date() })).filter((verse) => verse.reference && verse.text);
-    const current = await MeetingBible.findOne({ meeting: meeting._id }).select("activeVerseId").lean();
-    const activeVerseId = verses.some((verse) => verse.id === current?.activeVerseId) ? current!.activeVerseId : null;
-    const saved = await MeetingBible.findOneAndUpdate({ meeting: meeting._id }, { $set: { meeting: meeting._id, meetingSlug: meeting.slug, verses, activeVerseId, updatedBy: req.auth!.userId } }, { new: true, upsert: true, setDefaultsOnInsert: true }).lean();
-    return res.json({ verses: saved?.verses || [], activeVerse: saved?.verses?.find((verse: any) => verse.id === saved.activeVerseId) || null });
+    const prepare = (list: Array<{ id?: string; reference: string; text: string }>) => list.map((verse) => ({ id: verse.id || crypto.randomUUID(), reference: verse.reference.trim(), text: verse.text.trim(), createdBy: req.auth!.userId, createdByName: req.auth!.displayName.slice(0, 80), createdAt: new Date() })).filter((verse) => verse.reference && verse.text);
+    const current = await MeetingBible.findOne({ meeting: meeting._id }).select("activeVerseId activeKind").lean();
+    const set: Record<string, unknown> = { meeting: meeting._id, meetingSlug: meeting.slug, updatedBy: req.auth!.userId };
+    const verses = parsed.data.verses ? prepare(parsed.data.verses) : undefined;
+    const songs = parsed.data.songs ? prepare(parsed.data.songs) : undefined;
+    if (verses) set.verses = verses;
+    if (songs) set.songs = songs;
+    // A prepared item that is on screen stays on screen when the list is saved; one that was removed is cleared.
+    const activeList = current?.activeKind === "song" ? songs : verses;
+    if (activeList && current?.activeVerseId !== "__custom" && !activeList.some((verse) => verse.id === current?.activeVerseId)) set.activeVerseId = null;
+    const saved = await MeetingBible.findOneAndUpdate({ meeting: meeting._id }, { $set: set }, { new: true, upsert: true, setDefaultsOnInsert: true }).lean();
+    return res.json({ verses: saved?.verses || [], songs: (saved as any)?.songs || [], activeVerse: activeBibleItem(saved) });
   } catch (error) {
     console.error("[meetings/bible/put] failed", error);
     return res.status(500).json({ error: "Could not save the prepared Bible verses." });
@@ -1040,17 +1055,28 @@ router.post("/:slug/bible/display", requireAuth, async (req, res) => {
     const allowedPresenter = Boolean(doc?.presenters.some((entry: any) => entry.userId === req.auth!.userId));
     if (!isHost && !isSuperAdmin && !allowedPresenter) return res.status(403).json({ error: "The host has not granted you permission to display Bible verses." });
     if (!doc) doc = new MeetingBible({ meeting: meeting._id, meetingSlug: meeting.slug, verses: [], presenters: [] });
-    let activeVerse: any = null;
+    const kind: "bible" | "song" = parsed.data.kind ?? ((doc as any).activeKind === "song" ? "song" : "bible");
+    const list: any[] = kind === "song" ? ((doc as any).songs ??= []) : doc.verses;
+    (doc as any).activeKind = kind;
     if (parsed.data.custom) {
-      (doc as any).activeCustom = { reference: parsed.data.custom.reference || "", text: parsed.data.custom.text };
-      doc.activeVerseId = "__custom";
-      activeVerse = { id: "__custom", reference: parsed.data.custom.reference || "", text: parsed.data.custom.text };
+      const custom = parsed.data.custom;
+      const prepared = custom.id ? list.find((verse: any) => verse.id === custom.id) : null;
+      if (prepared) {
+        // Editing the item that is on screen: the prepared copy and the live display change together.
+        if (custom.reference.trim()) prepared.reference = custom.reference.trim();
+        prepared.text = custom.text.trim();
+        (doc as any).markModified(kind === "song" ? "songs" : "verses");
+        doc.activeVerseId = prepared.id;
+      } else {
+        (doc as any).activeCustom = { reference: custom.reference || "", text: custom.text };
+        doc.activeVerseId = "__custom";
+      }
     } else {
       const verseId = parsed.data.verseId ?? null;
-      if (verseId && !doc.verses.some((verse: any) => verse.id === verseId)) return res.status(404).json({ error: "That prepared verse no longer exists." });
+      if (verseId && !list.some((verse: any) => verse.id === verseId)) return res.status(404).json({ error: "That prepared item no longer exists." });
       doc.activeVerseId = verseId;
-      activeVerse = doc.verses.find((verse: any) => verse.id === verseId) || null;
     }
+    const activeVerse = activeBibleItem(doc);
     doc.updatedBy = req.auth!.userId;
     await doc.save();
     return res.json({ activeVerse });

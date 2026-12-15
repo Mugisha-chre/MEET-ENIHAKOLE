@@ -5658,7 +5658,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
   const onPageTouchEnd = (event: ReactTouchEvent) => {
     const start = swipeStart.current; swipeStart.current = null;
     const touch = event.changedTouches[0];
-    if (!start || !touch || pages < 2 || screenShare) return;
+    if (!start || !touch || pages < 2) return;
     const dx = touch.clientX - start.x; const dy = touch.clientY - start.y;
     if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4 || Date.now() - start.t > 900) return;
     goToPage(currentPage + (dx < 0 ? 1 : -1));
@@ -5781,7 +5781,7 @@ function ConferenceWorkspace({ meeting, role, onLeave, onLeaveClick, onEndForEve
               <div className="rd-slot" key="hand"><RdButton label={handRaised ? "Lower your hand" : "Raise your hand"} on={handRaised} onClick={() => { void toggleHand(); }} icon={<Hand size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="share"><RdButton label={isScreenShareEnabled ? "Stop sharing screen" : "Share screen"} on={isScreenShareEnabled} onClick={() => { void toggleScreenShare(); }} icon={<RdShareIcon/>}/></div>,
               <div className="rd-slot" key="notes"><RdButton label="Open collaborative meeting notes" onClick={() => { setNotesOpen(true); closeMessages(); setPeopleOpen(false); setDirectContact(null); }} icon={<FileText size={24} strokeWidth={2.2}/>}/></div>,
-              showBibleButton && <div className="rd-slot" key="bible"><RdButton label="Display a Bible verse" on={Boolean(bibleVerse)} onClick={() => { window.dispatchEvent(new Event("meet:bible-open")); }} icon={<BookOpen size={24} strokeWidth={2.2}/>}/></div>,
+              showBibleButton && <div className="rd-slot" key="bible"><RdButton label="Display a Bible verse or gospel song" on={Boolean(bibleVerse)} onClick={() => { window.dispatchEvent(new Event("meet:bible-open")); }} icon={<BookOpen size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="link"><RdButton label={kindOf(meeting) === "prayer" ? "Copy prayer link" : "Copy meeting link"} onClick={copyInviteLink} icon={<Link2 size={24} strokeWidth={2.2}/>}/></div>,
               <div className="rd-slot" key="quality"><RdButton label="Choose camera video quality" on={videoQualityMenuOpen} onClick={() => { setVideoQualityMenuOpen(true); setDeviceMenu(null); }} icon={<Settings2 size={24} strokeWidth={2.2}/>}/></div>,
               RECORDING_UI_ENABLED && role === "host" && <div className="rd-slot" key="record"><RdButton label={recordingState?.status === "recording" ? "Stop audio recording" : recordingState?.status === "failed" && recordingState.canRetry ? "Retry audio upload" : "Start audio-only recording"} on={recordingState?.status === "recording"} disabled={recordingBusy || recordingState?.status === "uploading" || recordingState?.status === "consent_pending"} onClick={() => recordingState?.status === "recording" ? void stopRecording() : recordingState?.status === "uploading" || recordingState?.status === "consent_pending" ? undefined : recordingState?.status === "failed" && recordingState.canRetry ? void retryRecordingUpload() : void startRecording()} icon={recordingBusy ? <LoaderCircle size={24} className="spin"/> : <span className="meeting-recording-dot rd-record-dot"/>}/></div>,
