@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { Fragment, Suspense, createContext, lazy, memo, startTransition, useCallback, useId, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type FormEvent, type ReactNode, type TouchEvent as ReactTouchEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import { LiveKitRoom, ParticipantTile, RoomAudioRenderer, isTrackReference, useChat, useIsMuted, useLocalParticipant, useParticipants, useRoomContext, useTracks, VideoTrack, type TrackReference } from "@livekit/components-react";
-import { ConnectionQuality, ConnectionState, DisconnectReason, MediaDeviceFailure, ParticipantEvent, Room, RoomEvent, Track, VideoPresets, VideoQuality, type Participant, type RemoteParticipant, type RoomOptions, type VideoCaptureOptions } from "livekit-client";
+import { ConnectionQuality, ConnectionState, DisconnectReason, MediaDeviceFailure, ParticipantEvent, Room, RoomEvent, Track, VideoPresets, VideoQuality, type Participant, type RemoteParticipant, type RoomConnectOptions, type RoomOptions, type VideoCaptureOptions } from "livekit-client";
 import {
   ArrowLeft, ArrowRight, AudioLines, CalendarClock, CalendarDays, Check,
   CheckCircle2, CircleHelp, Clock3, Copy, DoorOpen, HeartHandshake, Home,
@@ -1494,22 +1494,24 @@ function MeetingPage() {
       // Only then do we move to the room page, which receives the finished, connected room.
       preparedRooms.get(slug)?.disconnect().catch(() => { /* Old attempt already closed. */ });
       preparedRooms.delete(slug);
-      const room = new Room(ROOM_OPTIONS);
+      let room: Room | null = null;
       try {
-        await Promise.all([
-          room.connect(result.serverUrl, result.token).then(() => { preventLiveKitFreezeDisconnect(room); }),
+        const [connectedRoom] = await Promise.all([
+          connectRoomResilient(result.serverUrl, result.token),
           ...(user?.picture ? [preloadPhoto(user.picture, 512)] : []), ...(result.participants ?? []).filter((person) => person.picture).map((person) => preloadPhoto(person.picture, 512)),
         ]);
+        const liveRoom: Room = connectedRoom;
+        room = liveRoom;
         await Promise.all([
-          room.localParticipant.setMicrophoneEnabled(audio).catch(() => { /* The room page asks again and shows the troubleshooting dialog. */ }),
-          room.localParticipant.setCameraEnabled(video).catch(() => { /* Same as above. */ }),
+          liveRoom.localParticipant.setMicrophoneEnabled(audio).catch(() => { /* The room page asks again and shows the troubleshooting dialog. */ }),
+          liveRoom.localParticipant.setCameraEnabled(video).catch(() => { /* Same as above. */ }),
         ]);
-        await waitRoomReady(room, (result.participants ?? []).map((person) => person.identity), 10_000);
-        if (!aliveRef.current) { await room.disconnect().catch(() => { /* Page was left. */ }); return; }
-        preparedRooms.set(slug, room);
+        await waitRoomReady(liveRoom, (result.participants ?? []).map((person) => person.identity), 10_000);
+        if (!aliveRef.current) { await liveRoom.disconnect().catch(() => { /* Page was left. */ }); return; }
+        preparedRooms.set(slug, liveRoom);
       } catch {
         // If anything fails here the room page still connects on its own, exactly as before.
-        await room.disconnect().catch(() => { /* Nothing to close. */ });
+        await (room as Room | null)?.disconnect().catch(() => { /* Nothing to close. */ });
       }
       window.dispatchEvent(new CustomEvent("meet-room-opened", { detail: { slug } }));
       navigate(`/room/${encodeURIComponent(slug)}`, { replace: true });
@@ -1813,6 +1815,9 @@ function MeetingRoomPage({ slug, isActive }: { slug: string; isActive: boolean }
       registerSession(next);
       setSession(next);
       // If the connection still is not up shortly, ask for a new ticket and try again (this repeats for as long as the meeting is live).
+      // From the second stalled cycle on, the next tickets connect through the relay, which works where UDP is blocked.
+      liveKitRecoveryCycles += 1;
+      if (liveKitRecoveryCycles >= 2) rememberRelayOnly();
       scheduleRejoin(12000);
     } catch (cause) {
       const status = cause instanceof ApiError ? cause.status : 0;
@@ -1876,8 +1881,9 @@ function MeetingRoomPage({ slug, isActive }: { slug: string; isActive: boolean }
       audio={session.audio}
       video={session.video}
       options={ROOM_OPTIONS}
+      connectOptions={liveKitConnectOptions()}
       onDisconnected={handleRoomDisconnected}
-      onConnected={() => { stopRecovery(); setDisconnected(false); }}
+      onConnected={() => { liveKitRecoveryCycles = 0; stopRecovery(); setDisconnected(false); }}
       onError={() => { if (recoverActive.current) scheduleRejoin(2500); }}
       onMediaDeviceFailure={(failure, kind) => window.dispatchEvent(new CustomEvent("meet-media-failure", { detail: { failure, kind } }))}
     >
@@ -2316,6 +2322,43 @@ const ROOM_OPTIONS: RoomOptions = {
     videoSimulcastLayers: [VideoPresets.h360, VideoPresets.h720],
   },
 };
+// Some carriers (for example Airtel) drop UDP/WebRTC traffic, so the call would stay on "connecting" forever.
+// We give every connection step a time limit, and when the normal route fails we retry through the TURN relay over TCP/TLS (port 443).
+// A device that needed the relay keeps using it for a day, so its next joins are instant instead of failing first.
+const RELAY_KEY = "meet-force-relay-until";
+function isRelayOnly(): boolean {
+  try { return Number(localStorage.getItem(RELAY_KEY) || 0) > Date.now(); } catch { return false; }
+}
+function rememberRelayOnly(): void {
+  try { localStorage.setItem(RELAY_KEY, String(Date.now() + 24 * 60 * 60 * 1000)); } catch { /* Best effort. */ }
+}
+function liveKitConnectOptions(relay: boolean = isRelayOnly()): RoomConnectOptions {
+  return {
+    websocketTimeout: 12_000,
+    peerConnectionTimeout: relay ? 20_000 : 10_000,
+    maxRetries: 2,
+    ...(relay ? { rtcConfig: { iceTransportPolicy: "relay" as RTCIceTransportPolicy } } : {}),
+  };
+}
+async function connectRoomResilient(serverUrl: string, token: string): Promise<Room> {
+  const routes = isRelayOnly() ? [true] : [false, true];
+  let lastError: unknown = new Error("Could not connect to the call.");
+  for (const relay of routes) {
+    const room = new Room(ROOM_OPTIONS);
+    try {
+      await room.connect(serverUrl, token, liveKitConnectOptions(relay));
+      preventLiveKitFreezeDisconnect(room);
+      if (relay) rememberRelayOnly();
+      return room;
+    } catch (cause) {
+      lastError = cause;
+      await room.disconnect().catch(() => { /* Nothing to close. */ });
+    }
+  }
+  rememberRelayOnly(); // both routes failed: let the room page try the relay straight away
+  throw lastError;
+}
+let liveKitRecoveryCycles = 0;
 // Rooms that were connected and fully loaded on the meeting page, waiting to be shown by the room page.
 const preparedRooms = new Map<string, Room>();
 

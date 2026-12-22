@@ -1,6 +1,13 @@
 import type { JoinSession, Meeting, PrivateConversationSummary, PrivateMessage, User } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:4000/api").replace(/\/$/, "");
+// Two routes to the same backend: the Vercel proxy (/backend/api) and the direct Render URL. If one hangs on a carrier
+// (for example Airtel), requests automatically switch to the other and remember the one that worked.
+const FALLBACK_API_BASE = API_BASE.startsWith("/")
+  ? String(import.meta.env.VITE_API_FALLBACK_URL || "https://meet-enihakole.onrender.com/api").replace(/\/$/, "")
+  : "";
+const API_BASES = FALLBACK_API_BASE ? [API_BASE, FALLBACK_API_BASE] : [API_BASE];
+let preferredBase = 0;
 const AUTH_KEY = "meet-enihakole-auth-token";
 const GUEST_AUTH_KEY = "meet-enihakole-guest-token";
 const GUEST_PROFILE_KEY = "meet-enihakole-guest-profile";
@@ -120,11 +127,22 @@ async function sendWithRetry<T>(path: string, init: RequestInit, headers: Header
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     let response: Response | null = null;
     await acquireRequestSlot();
+    // A connection that is silently dropped by a carrier never errors, so every attempt has a time limit and then tries again (on the other route).
+    const baseIndex = (preferredBase + Math.floor(attempt / 2)) % API_BASES.length;
+    const timeoutMs = method === "GET" || method === "HEAD" ? (attempt < 2 ? 9_000 : 15_000) : 60_000;
+    const controller = new AbortController();
+    const outer = init.signal;
+    const forwardAbort = () => controller.abort();
+    if (outer) { if (outer.aborted) controller.abort(); else outer.addEventListener("abort", forwardAbort, { once: true }); }
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+      response = await fetch(`${API_BASES[baseIndex]}${path}`, { ...init, headers, signal: controller.signal });
+      preferredBase = baseIndex;
     } catch {
       response = null;
     } finally {
+      window.clearTimeout(timer);
+      outer?.removeEventListener("abort", forwardAbort);
       releaseRequestSlot();
     }
     if (!response) {
